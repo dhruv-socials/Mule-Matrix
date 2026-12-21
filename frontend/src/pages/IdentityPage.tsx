@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { UserCheck, Clock, Lock, Radio } from 'lucide-react';
+import { UserCheck, Clock, Lock } from 'lucide-react';
 import { api } from '../api/client';
 import { Case, IdentityRequest, UserRole } from '../types';
 import { Modal, PageHeader, Pill } from '../components/ui';
@@ -119,13 +119,14 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
         subtitle="Investigators work with pseudonyms. Real identities are held by the bank and released only field by field, after a compliance reviewer approves."
         actions={
           <div className="flex items-center gap-3">
-            {/* WS status badge */}
-            <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold border ${
-              wsStatus === 'open' ? 'border-emerald-400 text-emerald-700 bg-emerald-50' : 'border-amber-300 text-amber-700 bg-amber-50'
-            }`}>
-              <Radio className="w-3 h-3" />
-              {wsStatus === 'open' ? 'Live decisions' : 'Connecting…'}
-            </div>
+            <span className="pill gap-1.5 border-line bg-white text-neutral-700">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  wsStatus === 'open' ? 'bg-flame-500' : wsStatus === 'connecting' ? 'bg-neutral-400' : 'bg-red-500'
+                }`}
+              />
+              {wsStatus === 'open' ? 'Live decisions' : wsStatus === 'connecting' ? 'Connecting' : 'Offline'}
+            </span>
             <div className="flex items-center gap-3 card !rounded-xl px-4 py-2.5">
               <span className="text-mute">Acting as</span>
               <span className="font-semibold">{currentRole === 'reviewer' ? 'Compliance reviewer' : 'Investigator'}</span>
@@ -139,7 +140,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
 
       <div className="grid lg:grid-cols-3 gap-6 items-start">
         <section className="card card-pad">
-          <h2 className="text-xl font-bold mb-4">New disclosure request</h2>
+          <h2 className="text-xl font-medium mb-4">New disclosure request</h2>
           <form onSubmit={handleCreate} className="space-y-4">
             <div>
               <label className="label">Account pseudonym</label>
@@ -158,7 +159,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
 
         <section className="lg:col-span-2 space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold">Requests ({requests.length})</h2>
+            <h2 className="text-xl font-medium">Requests ({requests.length})</h2>
             <button onClick={loadRequests} className="font-semibold hover:text-flame-600">Refresh</button>
           </div>
 
@@ -186,7 +187,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
               {req.status === 'APPROVED' && req.disclosed_data && (
                 <div className="rounded-xl border-2 border-black p-5">
                   <div className="flex items-center justify-between mb-4">
-                    <span className="font-bold">Disclosed identity (synthetic)</span>
+                    <span className="font-medium">Disclosed identity (synthetic)</span>
                     <span className="text-sm text-mute">Approved by {req.reviewed_by}</span>
                   </div>
                   <dl className="grid sm:grid-cols-2 gap-4">
@@ -240,7 +241,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
 
       {isReviewOpen && selectedRequest && (
         <Modal>
-          <h3 className="text-xl font-bold">Review disclosure request</h3>
+          <h3 className="text-xl font-medium">Review disclosure request</h3>
           <p className="text-mute mb-5">
             Account <span className="id text-black">{selectedRequest.account_pseudo_id}</span>
           </p>

@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Play, KeyRound, ArrowRight, Radio } from 'lucide-react';
+import { Play, KeyRound, ArrowRight } from 'lucide-react';
 import { api } from '../api/client';
 import { Case, GraphResponse } from '../types';
 import { InvestigationGraph } from '../components/graph/InvestigationGraph';
 import { Modal, Pill, inr } from '../components/ui';
 import { LiveFeedPanel, WsEvent } from '../components/ui/LiveFeedPanel';
-import { useWebSocket } from '../hooks/useWebSocket';
+import { useWebSocket, WsStatus } from '../hooks/useWebSocket';
 
 interface WorkspacePageProps {
   onNavigateToIdentity: () => void;
@@ -60,10 +60,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
         setTracing(false);
       }
       if (event.type === 'IDENTITY_DECISION') {
-        const p = event.payload as any;
+        const p = event.payload;
         const msg = p.decision === 'APPROVED'
-          ? `✅ Identity approved for ${p.pseudo_id} by ${p.reviewer}`
-          : `❌ Identity rejected for ${p.pseudo_id}`;
+          ? `Identity request for ${p.pseudo_id} approved by ${p.reviewer}`
+          : `Identity request for ${p.pseudo_id} rejected`;
         setIdentityToast(msg);
         if (toastTimer.current) clearTimeout(toastTimer.current);
         toastTimer.current = setTimeout(() => setIdentityToast(null), 5000);
@@ -80,10 +80,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
     },
   );
 
-  // Combined WS status (show "open" if at least one is open)
-  const combinedWsStatus = investigationWsStatus === 'open' || globalWsStatus === 'open'
-    ? 'open'
-    : investigationWsStatus;
+  // Combined WS status: open if either socket is open, connecting if either is still trying
+  const combinedWsStatus: WsStatus =
+    investigationWsStatus === 'open' || globalWsStatus === 'open'
+      ? 'open'
+      : investigationWsStatus === 'connecting' || globalWsStatus === 'connecting'
+        ? 'connecting'
+        : 'closed';
 
   useEffect(() => {
     (async () => {
@@ -119,7 +122,8 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
 
   const currentCase = cases.find((c) => c.id === selectedCaseId) || cases[0];
   const summary = graphData?.summary;
-  const balanced = summary?.reconciliation ? Number(summary.reconciliation.discrepancy) === 0 : true;
+  const currentOrigin = currentCase?.origins?.[0];
+  const balanced = summary?.reconciliation ? summary.reconciliation.is_balanced : null;
 
   function handleOpenIdentityModal(pseudoId: string) {
     setTargetPseudoId(pseudoId);
@@ -157,7 +161,10 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
     <div className="space-y-5">
       {/* Identity decision toast */}
       {identityToast && (
-        <div className="fixed top-5 right-5 z-50 card card-pad bg-black text-white shadow-xl max-w-sm animate-in fade-in slide-in-from-top-2 duration-300">
+        <div
+          role="status"
+          className="fixed top-5 right-5 z-50 card card-pad bg-black text-white border-black max-w-sm shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
+        >
           <div className="flex items-center gap-2 font-medium text-sm">{identityToast}</div>
         </div>
       )}
@@ -166,28 +173,43 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-[30px] font-bold leading-tight">{currentCase?.title || 'Operation Falcon'}</h1>
-            <span className="id bg-black text-white px-2.5 py-1 rounded-md">{currentCase?.case_ref || 'CASE-2026-001'}</span>
+            <h1 className="text-[30px] font-medium leading-tight">{currentCase?.title ?? 'Loading case'}</h1>
+            {currentCase && (
+              <span className="id bg-black text-white px-2.5 py-1 rounded-md">{currentCase.case_ref}</span>
+            )}
           </div>
-          <p className="text-mute mt-1.5 text-[16px]">
-            Seed: PSEUDO-VIC-01 (APEX) sent {inr(summary?.total_attributed ?? 100000, 0)} to PSEUDO-MULE-01 (BTRU)
-          </p>
+          {currentOrigin && (
+            <p className="text-mute mt-1.5 text-[16px]">
+              Origin <span className="id text-ink">{currentOrigin.origin_ref}</span> ·{' '}
+              <span className="num">{inr(currentOrigin.origin_amount, 0)}</span> reported
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Pill tone="neutral">{summary?.discovered_accounts ?? 6} accounts</Pill>
-          <Pill tone="neutral">{summary?.endpoints_count ?? 4} off-ramps</Pill>
-          <Pill tone={balanced ? 'green' : 'red'}>{balanced ? 'Balanced' : 'Discrepancy'}</Pill>
-          {/* WS status indicator */}
+          {summary && (
+            <>
+              <Pill tone="neutral">{summary.discovered_accounts} accounts</Pill>
+              <Pill tone="neutral">{summary.endpoints_count} off-ramps</Pill>
+            </>
+          )}
+          {balanced != null && (
+            <Pill tone={balanced ? 'green' : 'red'}>{balanced ? 'Balanced' : 'Discrepancy'}</Pill>
+          )}
           <button
             onClick={() => setShowFeed((v) => !v)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
-              combinedWsStatus === 'open'
-                ? 'border-emerald-400 text-emerald-700 bg-emerald-50'
-                : 'border-amber-400 text-amber-700 bg-amber-50'
-            }`}
+            aria-pressed={showFeed}
+            className="pill gap-1.5 border-line bg-white text-neutral-700 hover:border-black transition-colors"
           >
-            <Radio className="w-3 h-3" />
-            {combinedWsStatus === 'open' ? 'Live' : 'Connecting…'}
+            <span
+              className={`w-2 h-2 rounded-full ${
+                combinedWsStatus === 'open'
+                  ? 'bg-flame-500'
+                  : combinedWsStatus === 'connecting'
+                    ? 'bg-neutral-400'
+                    : 'bg-red-500'
+              }`}
+            />
+            {combinedWsStatus === 'open' ? 'Live' : combinedWsStatus === 'connecting' ? 'Connecting' : 'Offline'}
           </button>
         </div>
       </div>
@@ -256,7 +278,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-xl font-bold">Request identity disclosure</h3>
+              <h3 className="text-xl font-medium">Request identity disclosure</h3>
               <p className="text-mute">
                 Account <span className="id text-black">{targetPseudoId}</span>
               </p>

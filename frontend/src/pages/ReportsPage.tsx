@@ -40,7 +40,7 @@ export const ReportsPage: React.FC = () => {
     <div className="max-w-5xl mx-auto space-y-6">
       <div className="no-print flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-[32px] leading-[1.1] font-bold">Case dossier</h1>
+          <h1 className="text-[32px] leading-[1.1] font-medium">Case dossier</h1>
           <p className="text-[16px] text-mute mt-2">A printable summary with reconciliation, account findings and the audit trail.</p>
         </div>
         <button onClick={() => window.print()} className="btn-primary">
@@ -53,16 +53,16 @@ export const ReportsPage: React.FC = () => {
         <div className="bg-black text-white px-8 py-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="text-neutral-400">Case reference</div>
-            <div className="font-display text-3xl font-bold text-flame-500">{c?.case_ref || 'CASE-2026-001'}</div>
+            <div className="font-display text-3xl font-medium text-flame-500">{c?.case_ref ?? '—'}</div>
           </div>
           <Pill tone="orange">Confidential investigation record</Pill>
         </div>
         <div className="p-8">
-          <h2 className="text-2xl font-bold">{c?.title}</h2>
+          <h2 className="text-2xl font-medium">{c?.title}</h2>
           <dl className="grid sm:grid-cols-3 gap-6 mt-5">
             <div><dt className="text-mute">Investigator</dt><dd className="font-semibold">{c?.created_by}</dd></div>
-            <div><dt className="text-mute">Traced origin</dt><dd className="font-semibold num">{inr(recon?.origin_amount ?? 100000)}</dd></div>
-            <div><dt className="text-mute">Opened</dt><dd className="font-semibold">{c ? new Date(c.created_at).toLocaleDateString() : 'N/A'}</dd></div>
+            <div><dt className="text-mute">Traced origin</dt><dd className="font-semibold num">{recon ? inr(recon.origin_amount) : '—'}</dd></div>
+            <div><dt className="text-mute">Opened</dt><dd className="font-semibold">{c ? new Date(c.created_at).toLocaleDateString() : '—'}</dd></div>
           </dl>
           <p className="mt-6 text-[16px] leading-relaxed max-w-3xl">{c?.description}</p>
         </div>
@@ -71,7 +71,7 @@ export const ReportsPage: React.FC = () => {
       {recon && (
         <section className="card card-pad">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <h2 className="text-xl font-bold">Reconciliation</h2>
+            <h2 className="text-xl font-medium">Reconciliation</h2>
             <Pill tone={balanced ? 'green' : 'red'}>
               {balanced ? <><Check className="w-3.5 h-3.5 mr-1" strokeWidth={3} />Balanced, discrepancy {inr(0)}</> : `Discrepancy ${inr(recon.discrepancy)}`}
             </Pill>
@@ -84,7 +84,7 @@ export const ReportsPage: React.FC = () => {
             ].map(([k, v]) => (
               <div key={k} className="rounded-xl bg-neutral-100 p-4">
                 <div className="text-mute">{k}</div>
-                <div className="font-display text-2xl font-bold num">{v}</div>
+                <div className="font-display text-2xl font-medium num">{v}</div>
               </div>
             ))}
           </div>
@@ -92,7 +92,7 @@ export const ReportsPage: React.FC = () => {
       )}
 
       <section className="card card-pad">
-        <h2 className="text-xl font-bold mb-3">Account findings</h2>
+        <h2 className="text-xl font-medium mb-3">Account findings</h2>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -120,7 +120,7 @@ export const ReportsPage: React.FC = () => {
       </section>
 
       <section className="card card-pad">
-        <h2 className="text-xl font-bold mb-3">Audit log ({audit.length} events)</h2>
+        <h2 className="text-xl font-medium mb-3">Audit log ({audit.length} events)</h2>
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -148,7 +148,7 @@ export const ReportsPage: React.FC = () => {
       </section>
 
       <section className="rounded-xl border border-dashed border-black p-5 text-[15px] space-y-1.5">
-        <div className="font-bold">Scope and limits of this prototype</div>
+        <div className="font-medium">Scope and limits of this prototype</div>
         <p>All banks, accounts and transactions are synthetic. Nothing here connects to live RBI e₹, MuleHunter or bank systems.</p>
         <p>Scores organise evidence for an investigator. They are not a finding of guilt.</p>
         <p>Merchants and other counterparties that received funds are kept as non-mule nodes under explicit safeguards.</p>

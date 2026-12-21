@@ -1,21 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import {
-  ArrowRight,
-  Play,
-  CheckCircle2,
-  ShieldCheck,
-  GitFork,
-  ArrowDownToLine,
-  Coins,
-} from 'lucide-react';
+import { ArrowRight, Play, Check } from 'lucide-react';
 import { api } from '../api/client';
 import { Case, GraphResponse } from '../types';
-import { PageHeader, StatStrip, Pill, inr } from '../components/ui';
+import { StatStrip, Pill, inr } from '../components/ui';
 
 interface OverviewPageProps {
   onNavigateToWorkspace: () => void;
   onNavigateToScreening: () => void;
 }
+
+const PIPELINE = [
+  {
+    step: '01',
+    title: 'Complaint or alert',
+    desc: 'A seed transfer is reported, or one of 5 screening typologies flags a candidate',
+  },
+  {
+    step: '02',
+    title: 'Provenance lots',
+    desc: 'Suspicious rupees are split into parent and child lots that follow each hop between banks',
+  },
+  {
+    step: '03',
+    title: 'Temporal traversal',
+    desc: 'The graph is walked in time order, branch by branch, until each path reaches an off-ramp',
+  },
+  {
+    step: '04',
+    title: 'Identity disclosure',
+    desc: 'Accounts stay pseudonymous until a compliance reviewer approves a purpose-bound request',
+  },
+];
+
+const SAFEGUARDS = [
+  'Exact decimal money math (NUMERIC 18,2)',
+  'Merchants that receive funds are not classified as mules',
+  'Cycle detection stops circular flows from looping',
+  'Reversals keep the original lineage intact',
+];
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   onNavigateToWorkspace,
@@ -24,6 +46,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [cases, setCases] = useState<Case[]>([]);
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -36,6 +59,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         }
       } catch (err) {
         console.error('Failed to load overview data', err);
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -43,196 +67,150 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   }, []);
 
   const mainCase = cases[0];
+  const originAmount = mainCase?.origins?.[0]?.origin_amount;
   const summary = graphData?.summary;
-  const reconciliation = summary?.reconciliation;
-  const isBalanced = reconciliation ? Number(reconciliation.discrepancy) === 0 : true;
+  const recon = summary?.reconciliation;
+  const empty = loading ? 'Loading' : 'No trace yet';
 
   const statItems = [
     {
       label: 'Traced origin volume',
-      value: inr(summary?.total_attributed ?? 100000, 0),
-      note: `Ref: ${summary?.origin_ref || 'ORG-SEED-01'} (100% Attributed)`,
+      value: summary ? inr(summary.total_attributed, 0) : '—',
+      note: summary ? `Origin ${summary.origin_ref}` : empty,
     },
     {
-      label: 'Discovered intermediaries',
-      value: `${summary?.discovered_accounts ?? 6} Accounts`,
-      note: 'Across 4 participating institutions',
+      label: 'Accounts discovered',
+      value: summary ? summary.discovered_accounts : '—',
+      note: summary ? 'Reached by the trace' : empty,
     },
     {
-      label: 'Observable endpoints',
-      value: `${summary?.endpoints_count ?? 4} Off-ramps`,
-      note: 'ATM, Merchant POS, External, Retained',
+      label: 'Off-ramps',
+      value: summary ? summary.endpoints_count : '—',
+      note: summary ? 'Where traced funds left the network' : empty,
     },
     {
-      label: 'Provenance invariant',
-      value: isBalanced ? '100% Balanced' : 'Unbalanced',
-      note: `Discrepancy: ${inr(reconciliation?.discrepancy ?? 0)} (Zero leakage)`,
+      label: 'Reconciliation',
+      value: recon ? (recon.is_balanced ? 'Balanced' : 'Unbalanced') : '—',
+      note: recon ? `Discrepancy ${inr(recon.discrepancy)}` : empty,
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Hero Incident Banner - Solid High Contrast (No Blurry Fog) */}
-      <div className="bg-black text-white rounded-xl p-8 border border-black shadow-sm">
+      <section className="bg-black text-white rounded-xl p-8">
         <div className="max-w-3xl space-y-4">
-          <div className="inline-flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-flame-500" />
-            <span className="font-mono text-xs uppercase tracking-wider text-neutral-300">
-              Cross-Bank Fund Lineage & Temporal Investigation
-            </span>
-          </div>
+          <p className="font-mono text-[13px] text-neutral-400">Cross-bank fund lineage</p>
 
-          <h1 className="font-display text-3xl sm:text-4xl font-bold leading-tight tracking-tight text-white">
-            CBDC-Inspired Fund Provenance & Mule Network Intelligence
+          <h1 className="text-3xl sm:text-4xl font-medium leading-tight text-white">
+            Trace suspicious funds across banks to where they leave the system
           </h1>
 
           <p className="text-neutral-300 text-[15px] leading-relaxed max-w-2xl">
-            Reconstructing the observable movement of suspicious-origin funds across simulated banks,
-            splits, and intermediaries. Combines tokenized fund-lot provenance with time-respecting
-            graph intelligence and privacy-preserving identity resolution.
+            Mule Matrix follows a reported transfer through simulated banks, splits and intermediaries.
+            Each rupee is tracked as a fund lot, every hop respects time order, and identities stay
+            masked until a compliance reviewer approves disclosure.
           </p>
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
-            <button
-              onClick={onNavigateToWorkspace}
-              className="btn btn-primary"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Launch Preloaded Demo ({inr(100000, 0)} Fraud Ring)</span>
-              <ArrowRight className="w-4 h-4" />
+            <button onClick={onNavigateToWorkspace} className="btn btn-primary">
+              <Play className="w-4 h-4" />
+              Open the demo case
             </button>
-
             <button
               onClick={onNavigateToScreening}
               className="btn bg-neutral-900 text-white hover:bg-neutral-800 border border-neutral-700"
             >
-              Explore 5 Synthetic Typologies
+              Screen 5 typologies
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* KPI Stats Strip */}
+      {loadError && (
+        <div className="card px-6 py-4 text-sm text-mute">
+          Could not reach the backend. Start it on port 8000 and reload.
+        </div>
+      )}
+
       <StatStrip items={statItems} />
 
-      {/* Case Overview & Traversal Pipeline */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left: Active Case Card */}
-        <div className="card card-pad flex flex-col justify-between space-y-5">
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-mono uppercase tracking-wider text-mute">
-                Active Investigation
-              </span>
-              <Pill tone="orange">{mainCase?.case_ref || 'CASE-2026-001'}</Pill>
+        <section className="card card-pad flex flex-col justify-between gap-5">
+          {mainCase ? (
+            <>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-mute">Active investigation</span>
+                  <Pill tone="orange">{mainCase.case_ref}</Pill>
+                </div>
+                <h2 className="text-xl font-medium leading-snug">{mainCase.title}</h2>
+                {mainCase.description && (
+                  <p className="text-sm text-mute leading-relaxed">{mainCase.description}</p>
+                )}
+              </div>
+
+              <dl className="space-y-2.5 pt-4 border-t border-line text-sm">
+                <div className="flex justify-between items-center">
+                  <dt className="text-mute">Status</dt>
+                  <dd><Pill tone="green">{mainCase.status}</Pill></dd>
+                </div>
+                <div className="flex justify-between items-center">
+                  <dt className="text-mute">Created by</dt>
+                  <dd className="font-medium">{mainCase.created_by}</dd>
+                </div>
+                {originAmount != null && (
+                  <div className="flex justify-between items-center">
+                    <dt className="text-mute">Seed origin</dt>
+                    <dd className="font-medium num">{inr(originAmount)}</dd>
+                  </div>
+                )}
+              </dl>
+
+              <button onClick={onNavigateToWorkspace} className="btn btn-dark w-full">
+                Open in workspace
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </>
+          ) : (
+            <div className="space-y-2">
+              <span className="text-sm text-mute">Active investigation</span>
+              <p className="text-sm text-mute">
+                {loading ? 'Loading cases' : 'No cases yet. Reset the demo to load the synthetic case.'}
+              </p>
             </div>
+          )}
+        </section>
 
-            <h2 className="text-xl font-bold font-display text-black leading-snug">
-              {mainCase?.title || 'Operation Falcon: Cross-Bank Fraud Mule Ring'}
-            </h2>
-
-            <p className="text-sm text-mute leading-relaxed">
-              {mainCase?.description ||
-                'Victim complaint reporting ₹1,00,000 unauthorized debit traced across multi-bank intermediary splits, ATM cash-out, and merchant off-ramp.'}
-            </p>
-          </div>
-
-          <div className="space-y-2.5 pt-4 border-t border-line text-sm">
-            <div className="flex justify-between items-center">
-              <span className="text-mute">Status:</span>
-              <Pill tone="green">{mainCase?.status || 'TRACED'}</Pill>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-mute">Created by:</span>
-              <span className="font-medium text-black">{mainCase?.created_by || 'lead_investigator'}</span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="text-mute">Seed origin:</span>
-              <span className="font-display font-bold text-black num">{inr(100000)}</span>
-            </div>
-          </div>
-
-          <button
-            onClick={onNavigateToWorkspace}
-            className="btn btn-dark w-full"
-          >
-            <span>Open in Investigation Workspace</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Right: End-to-End Pipeline */}
-        <div className="lg:col-span-2 card card-pad space-y-6">
+        <section className="lg:col-span-2 card card-pad space-y-6">
           <div>
-            <h2 className="text-xl font-bold font-display text-black">
-              End-to-End Investigation Pipeline
-            </h2>
+            <h2 className="text-xl font-medium">Investigation pipeline</h2>
             <p className="text-sm text-mute mt-1">
-              Deterministic 4-gate verification process ensuring mathematical provenance and compliance governance.
+              Four steps from a reported transfer to a reviewed disclosure
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {[
-              {
-                step: '01',
-                title: 'Complaint / Alert',
-                desc: 'Seed transfer reported. Initial suspicious candidate flagged by 5 behavioral typologies.',
-              },
-              {
-                step: '02',
-                title: 'Provenance Lots',
-                desc: 'CBDC-inspired parent-child lots split and track suspicious rupees across multi-bank jumps.',
-              },
-              {
-                step: '03',
-                title: 'Temporal Traversal',
-                desc: 'Chronological graph traversal explores every branch to its terminal off-ramp boundary.',
-              },
-              {
-                step: '04',
-                title: 'De-anonymisation',
-                desc: 'Pseudonymous investigation; purpose-bound de-anonymisation requires compliance review.',
-              },
-            ].map((gate) => (
-              <div
-                key={gate.step}
-                className="p-4 rounded-lg border border-line bg-white space-y-2 shadow-xs"
-              >
-                <span className="font-mono text-xs font-bold text-flame-500 block">
-                  GATE {gate.step}
-                </span>
-                <h3 className="font-bold text-[15px] text-black">{gate.title}</h3>
-                <p className="text-xs text-mute leading-snug">{gate.desc}</p>
-              </div>
+          <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {PIPELINE.map((gate) => (
+              <li key={gate.step} className="p-4 rounded-lg border border-line space-y-2">
+                <span className="font-mono text-xs text-mute block num">{gate.step}</span>
+                <h3 className="font-medium text-[15px]">{gate.title}</h3>
+                <p className="text-[13px] text-mute leading-snug">{gate.desc}</p>
+              </li>
             ))}
-          </div>
+          </ol>
 
-          {/* Key Engineering Safeguards */}
-          <div className="p-4 rounded-lg border border-line bg-white space-y-2 shadow-xs">
-            <h3 className="text-xs font-mono uppercase tracking-wider text-black font-semibold">
-              Key Engineering Safeguards & Guarantees:
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-mute">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Exact Decimal monetary math (PostgreSQL NUMERIC 18,2)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Merchants receiving funds NOT classified as mules</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Circular flow cycle detection prevents infinite loops</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Reversals preserve immutable historical lineage</span>
-              </div>
-            </div>
+          <div className="p-4 rounded-lg border border-line space-y-3">
+            <h3 className="text-sm font-medium">Safeguards</h3>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[13px] text-mute">
+              {SAFEGUARDS.map((s) => (
+                <li key={s} className="flex items-center gap-2">
+                  <Check className="w-4 h-4 text-neutral-500 shrink-0" strokeWidth={1.5} />
+                  {s}
+                </li>
+              ))}
+            </ul>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
