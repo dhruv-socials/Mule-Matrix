@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { RefreshCw, Check } from 'lucide-react';
 import { api } from '../api/client';
 import { Bank, Account } from '../types';
 import { PageHeader, Pill, inr } from '../components/ui';
+import { LiveFeedPanel, WsEvent } from '../components/ui/LiveFeedPanel';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 export const SimulatorPage: React.FC = () => {
   const [banks, setBanks] = useState<Bank[]>([]);
@@ -15,6 +17,15 @@ export const SimulatorPage: React.FC = () => {
   const [description, setDescription] = useState('Custom simulated transfer');
   const [submitting, setSubmitting] = useState(false);
   const [transferResult, setTransferResult] = useState<any>(null);
+
+  // Accumulate WS events for the feed panel
+  const [feedEvents, setFeedEvents] = useState<WsEvent[]>([]);
+  const pushEvent = useCallback((event: WsEvent) => {
+    setFeedEvents((prev) => [...prev.slice(-99), event]);
+  }, []);
+
+  // Connect to global WS for simulator ticker
+  const { status: wsStatus } = useWebSocket<WsEvent>('/ws/global', pushEvent);
 
   useEffect(() => {
     load();
@@ -165,6 +176,9 @@ export const SimulatorPage: React.FC = () => {
           </div>
         </section>
       </div>
+
+      {/* Live WS feed — shows TRANSACTION_FIRED events in real-time */}
+      <LiveFeedPanel events={feedEvents} wsStatus={wsStatus} />
     </div>
   );
 };

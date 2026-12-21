@@ -1,9 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Play, KeyRound, ArrowRight } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Play, KeyRound, ArrowRight, Radio } from 'lucide-react';
 import { api } from '../api/client';
 import { Case, GraphResponse } from '../types';
 import { InvestigationGraph } from '../components/graph/InvestigationGraph';
 import { Modal, Pill, inr } from '../components/ui';
+import { LiveFeedPanel, WsEvent } from '../components/ui/LiveFeedPanel';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 interface WorkspacePageProps {
   onNavigateToIdentity: () => void;
@@ -16,6 +18,7 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
   const [graphData, setGraphData] = useState<GraphResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [tracing, setTracing] = useState(false);
+  const [showFeed, setShowFeed] = useState(true);
 
   const [allocationPolicy, setAllocationPolicy] = useState<'FIFO' | 'PROPORTIONAL'>('FIFO');
   const [maxHops, setMaxHops] = useState<number>(10);
@@ -26,6 +29,61 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
   const [justification, setJustification] = useState('');
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [requestSuccessMessage, setRequestSuccessMessage] = useState('');
+
+  // Toast notifications for identity decisions
+  const [identityToast, setIdentityToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Accumulate WS events for the feed panel
+  const [feedEvents, setFeedEvents] = useState<WsEvent[]>([]);
+
+  const pushEvent = useCallback((event: WsEvent) => {
+    setFeedEvents((prev) => [...prev.slice(-99), event]);
+  }, []);
+
+  const loadGraph = useCallback(async (caseId: string) => {
+    try {
+      setGraphData(await api.getCaseGraph(caseId));
+    } catch (err) {
+      console.error('Failed to load graph data', err);
+    }
+  }, []);
+
+  // Investigation WS — per-case room (trace events + identity decisions)
+  const { status: investigationWsStatus } = useWebSocket<WsEvent>(
+    selectedCaseId ? `/ws/investigation/${selectedCaseId}` : '',
+    (event) => {
+      pushEvent(event);
+      if (event.type === 'TRACE_COMPLETED') {
+        // Graph auto-refreshes when trace completes
+        loadGraph(selectedCaseId);
+        setTracing(false);
+      }
+      if (event.type === 'IDENTITY_DECISION') {
+        const p = event.payload as any;
+        const msg = p.decision === 'APPROVED'
+          ? `✅ Identity approved for ${p.pseudo_id} by ${p.reviewer}`
+          : `❌ Identity rejected for ${p.pseudo_id}`;
+        setIdentityToast(msg);
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => setIdentityToast(null), 5000);
+      }
+    },
+    !!selectedCaseId,
+  );
+
+  // Global WS — simulator ticker events
+  const { status: globalWsStatus } = useWebSocket<WsEvent>(
+    '/ws/global',
+    (event) => {
+      pushEvent(event);
+    },
+  );
+
+  // Combined WS status (show "open" if at least one is open)
+  const combinedWsStatus = investigationWsStatus === 'open' || globalWsStatus === 'open'
+    ? 'open'
+    : investigationWsStatus;
 
   useEffect(() => {
     (async () => {
@@ -42,21 +100,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
         setLoading(false);
       }
     })();
-  }, []);
-
-  async function loadGraph(caseId: string) {
-    try {
-      setGraphData(await api.getCaseGraph(caseId));
-    } catch (err) {
-      console.error('Failed to load graph data', err);
-    }
-  }
+  }, [loadGraph]);
 
   async function handleRunTrace() {
     if (!selectedCaseId) return;
     setTracing(true);
     try {
+      // TRACE_STARTED + TRACE_COMPLETED events arrive via WS and trigger graph reload
       await api.runTrace(selectedCaseId, { allocation_policy: allocationPolicy, direction, max_hops: maxHops });
+      // Fallback: also reload graph via REST in case WS is not connected
       await loadGraph(selectedCaseId);
     } catch (err) {
       console.error('Trace execution failed', err);
@@ -103,6 +155,13 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
 
   return (
     <div className="space-y-5">
+      {/* Identity decision toast */}
+      {identityToast && (
+        <div className="fixed top-5 right-5 z-50 card card-pad bg-black text-white shadow-xl max-w-sm animate-in fade-in slide-in-from-top-2 duration-300">
+          <div className="flex items-center gap-2 font-medium text-sm">{identityToast}</div>
+        </div>
+      )}
+
       {/* Case header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -118,6 +177,18 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
           <Pill tone="neutral">{summary?.discovered_accounts ?? 6} accounts</Pill>
           <Pill tone="neutral">{summary?.endpoints_count ?? 4} off-ramps</Pill>
           <Pill tone={balanced ? 'green' : 'red'}>{balanced ? 'Balanced' : 'Discrepancy'}</Pill>
+          {/* WS status indicator */}
+          <button
+            onClick={() => setShowFeed((v) => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+              combinedWsStatus === 'open'
+                ? 'border-emerald-400 text-emerald-700 bg-emerald-50'
+                : 'border-amber-400 text-amber-700 bg-amber-50'
+            }`}
+          >
+            <Radio className="w-3 h-3" />
+            {combinedWsStatus === 'open' ? 'Live' : 'Connecting…'}
+          </button>
         </div>
       </div>
 
@@ -168,6 +239,15 @@ export const WorkspacePage: React.FC<WorkspacePageProps> = ({ onNavigateToIdenti
           View identity requests <ArrowRight className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Live feed panel */}
+      {showFeed && (
+        <LiveFeedPanel
+          events={feedEvents}
+          wsStatus={combinedWsStatus}
+          onClose={() => setShowFeed(false)}
+        />
+      )}
 
       {isIdentityModalOpen && (
         <Modal>

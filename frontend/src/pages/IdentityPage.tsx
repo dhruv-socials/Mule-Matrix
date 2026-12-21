@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { UserCheck, Clock, Lock } from 'lucide-react';
+import React, { useEffect, useState, useCallback } from 'react';
+import { UserCheck, Clock, Lock, Radio } from 'lucide-react';
 import { api } from '../api/client';
 import { Case, IdentityRequest, UserRole } from '../types';
 import { Modal, PageHeader, Pill } from '../components/ui';
+import { LiveFeedPanel, WsEvent } from '../components/ui/LiveFeedPanel';
+import { useWebSocket } from '../hooks/useWebSocket';
 
 interface IdentityPageProps {
   currentRole: UserRole;
@@ -31,6 +33,24 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
   const [newPseudoId, setNewPseudoId] = useState('');
   const [newJustification, setNewJustification] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // WS feed for identity events
+  const [feedEvents, setFeedEvents] = useState<WsEvent[]>([]);
+  const pushEvent = useCallback((event: WsEvent) => {
+    setFeedEvents((prev) => [...prev.slice(-49), event]);
+  }, []);
+
+  // Connect to identity WS room
+  const { status: wsStatus } = useWebSocket<WsEvent>(
+    '/ws/identity',
+    (event) => {
+      pushEvent(event);
+      // Auto-reload requests when a decision arrives
+      if (event.type === 'IDENTITY_DECISION') {
+        loadRequests();
+      }
+    },
+  );
 
   useEffect(() => {
     loadRequests();
@@ -79,7 +99,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
       setIsReviewOpen(false);
       setSelectedRequest(null);
       setReviewNotes('');
-      await loadRequests();
+      // No manual reload needed — WS IDENTITY_DECISION event triggers auto-reload
     } catch (err: any) {
       alert(`Review failed: ${err.message}`);
     } finally {
@@ -98,12 +118,21 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
         title="Identity resolution"
         subtitle="Investigators work with pseudonyms. Real identities are held by the bank and released only field by field, after a compliance reviewer approves."
         actions={
-          <div className="flex items-center gap-3 card !rounded-xl px-4 py-2.5">
-            <span className="text-mute">Acting as</span>
-            <span className="font-semibold">{currentRole === 'reviewer' ? 'Compliance reviewer' : 'Investigator'}</span>
-            <button onClick={() => onRoleSwitch(currentRole === 'investigator' ? 'reviewer' : 'investigator')} className="font-semibold text-flame-700 underline underline-offset-4">
-              Switch
-            </button>
+          <div className="flex items-center gap-3">
+            {/* WS status badge */}
+            <div className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold border ${
+              wsStatus === 'open' ? 'border-emerald-400 text-emerald-700 bg-emerald-50' : 'border-amber-300 text-amber-700 bg-amber-50'
+            }`}>
+              <Radio className="w-3 h-3" />
+              {wsStatus === 'open' ? 'Live decisions' : 'Connecting…'}
+            </div>
+            <div className="flex items-center gap-3 card !rounded-xl px-4 py-2.5">
+              <span className="text-mute">Acting as</span>
+              <span className="font-semibold">{currentRole === 'reviewer' ? 'Compliance reviewer' : 'Investigator'}</span>
+              <button onClick={() => onRoleSwitch(currentRole === 'investigator' ? 'reviewer' : 'investigator')} className="font-semibold text-flame-700 underline underline-offset-4">
+                Switch
+              </button>
+            </div>
           </div>
         }
       />
@@ -135,7 +164,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
 
           {requests.length === 0 && (
             <div className="card p-10 text-center text-mute">
-              No requests yet. Use the form, or choose “Request identity disclosure” on any node in the workspace.
+              No requests yet. Use the form, or choose "Request identity disclosure" on any node in the workspace.
             </div>
           )}
 
@@ -205,6 +234,9 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
           ))}
         </section>
       </div>
+
+      {/* Live WS feed for identity decisions */}
+      <LiveFeedPanel events={feedEvents} wsStatus={wsStatus} />
 
       {isReviewOpen && selectedRequest && (
         <Modal>
