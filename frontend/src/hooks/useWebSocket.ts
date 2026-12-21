@@ -1,8 +1,11 @@
 /**
- * useWebSocket — generic WebSocket hook with auto-reconnect.
+ * useWebSocket: WebSocket hook with auto-reconnect.
  *
  * Usage:
- *   const { lastEvent, status, send } = useWebSocket<MyEventType>('/ws/global');
+ *   const { lastEvent, status, send } = useWebSocket<MyEventType>('/ws/global', onEvent);
+ *
+ * A socket closed by cleanup (unmount, or a new `path`) never reconnects; only an
+ * unexpected close does, after RECONNECT_MS.
  */
 import { useEffect, useRef, useState, useCallback } from 'react';
 
@@ -14,84 +17,91 @@ export interface UseWebSocketResult<T> {
   send: (msg: string) => void;
 }
 
+const RECONNECT_MS = 3000;
+const HEARTBEAT_MS = 25_000;
+
 export function useWebSocket<T = unknown>(
   path: string,
   onEvent?: (event: T) => void,
   enabled: boolean = true,
 ): UseWebSocketResult<T> {
+  const active = enabled && !!path;
   const [lastEvent, setLastEvent] = useState<T | null>(null);
-  const [status, setStatus] = useState<WsStatus>(enabled && path ? 'connecting' : 'closed');
+  const [status, setStatus] = useState<WsStatus>(active ? 'connecting' : 'closed');
   const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
-  const connect = useCallback(() => {
-    if (!enabled || !path) {
+  useEffect(() => {
+    if (!active) {
       setStatus('closed');
       return;
     }
-    // Derive the ws:// URL from the current page host
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host; // e.g. localhost:5173
-    // Vite dev server proxies /ws/* to localhost:8000
-    const url = `${protocol}//${host}${path}`;
 
-    try {
-      const ws = new WebSocket(url);
+    let disposed = false;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const connect = () => {
+      if (disposed) return;
+      // The Vite dev server proxies /ws/* to the backend on :8000
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${protocol}//${window.location.host}${path}`;
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        setStatus('error');
+        reconnectTimer = setTimeout(connect, RECONNECT_MS);
+        return;
+      }
       wsRef.current = ws;
       setStatus('connecting');
 
       ws.onopen = () => {
-        setStatus('open');
-        // Clear any pending reconnect
-        if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+        if (!disposed) setStatus('open');
       };
 
       ws.onmessage = (e) => {
+        if (disposed) return;
+        let parsed: T;
         try {
-          const parsed = JSON.parse(e.data) as T;
-          setLastEvent(parsed);
-          onEventRef.current?.(parsed);
+          parsed = JSON.parse(e.data) as T;
         } catch {
-          // non-JSON frame (e.g. "pong") — ignore
+          return; // non-JSON frame such as "pong"
         }
+        setLastEvent(parsed);
+        onEventRef.current?.(parsed);
       };
 
-      ws.onerror = () => setStatus('error');
+      ws.onerror = () => {
+        if (!disposed) setStatus('error');
+      };
 
       ws.onclose = () => {
+        if (disposed) return;
         setStatus('closed');
-        // Auto-reconnect after 3 seconds if still enabled
-        if (enabled && path) {
-          reconnectTimer.current = setTimeout(() => {
-            connect();
-          }, 3000);
-        }
+        reconnectTimer = setTimeout(connect, RECONNECT_MS);
       };
-    } catch {
-      setStatus('error');
-    }
-  }, [path, enabled]);
+    };
 
-  useEffect(() => {
     connect();
-    // Heartbeat ping every 25s to keep the connection alive
-    const ping = setInterval(() => {
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send('ping');
-      }
-    }, 25_000);
+
+    const heartbeat = setInterval(() => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send('ping');
+    }, HEARTBEAT_MS);
 
     return () => {
-      clearInterval(ping);
-      if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+      disposed = true;
+      clearInterval(heartbeat);
+      clearTimeout(reconnectTimer);
       wsRef.current?.close();
+      wsRef.current = null;
     };
-  }, [connect]);
+  }, [path, active]);
 
   const send = useCallback((msg: string) => {
-    wsRef.current?.send(msg);
+    if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(msg);
   }, []);
 
   return { lastEvent, status, send };

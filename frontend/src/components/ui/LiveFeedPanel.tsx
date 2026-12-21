@@ -1,13 +1,13 @@
 /**
- * LiveFeedPanel — displays real-time WebSocket events.
+ * LiveFeedPanel: real-time WebSocket events for a page.
  *
- * Shows:
- *  - TRANSACTION_FIRED events (simulator ticker, Idea #2)
- *  - TRACE_STARTED / TRACE_COMPLETED events (Idea #1)
- *  - IDENTITY_DECISION events (Idea #3)
+ * Renders straight from the `events` array the page accumulates, newest first,
+ * so several events that arrive within one render are all shown.
  */
-import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Zap, KeyRound, X } from 'lucide-react';
+import React from 'react';
+import { Activity, ArrowLeftRight, KeyRound, X } from 'lucide-react';
+import { inr } from '../ui';
+import type { WsStatus } from '../../hooks/useWebSocket';
 
 export type WsEvent =
   | { type: 'TRANSACTION_FIRED'; payload: TransactionFiredPayload }
@@ -49,141 +49,158 @@ interface IdentityDecisionPayload {
   reviewer: string;
 }
 
-interface FeedEntry {
-  id: number;
-  event: WsEvent;
-  at: Date;
-}
-
 interface LiveFeedPanelProps {
   events: WsEvent[];
-  wsStatus: 'connecting' | 'open' | 'closed' | 'error';
+  wsStatus: WsStatus;
   onClose?: () => void;
 }
 
-function inr(n: number) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
+const MAX_ROWS = 50;
+
+// Each parsed event is a distinct object, so its arrival time can be keyed on it.
+const receivedAt = new WeakMap<WsEvent, Date>();
+function arrival(event: WsEvent): Date {
+  let at = receivedAt.get(event);
+  if (!at) {
+    at = new Date();
+    receivedAt.set(event, at);
+  }
+  return at;
 }
 
-function EventRow({ entry }: { entry: FeedEntry }) {
-  const { event, at } = entry;
-  const time = at.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const iconClass = 'w-4 h-4 mt-0.5 text-neutral-400 shrink-0';
+const metaClass = 'text-xs text-mute mt-0.5';
 
-  if (event.type === 'TRANSACTION_FIRED') {
-    const p = event.payload;
-    return (
-      <div className="flex items-start gap-2.5 py-2 border-b border-neutral-100 last:border-0 animate-in fade-in slide-in-from-top-1 duration-300">
-        <Zap className="w-3.5 h-3.5 mt-0.5 text-amber-500 shrink-0" />
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-mono text-xs font-semibold text-flame-700">{p.sender}</span>
-            <span className="text-muted-foreground">→</span>
-            <span className="font-mono text-xs font-semibold">{p.receiver}</span>
-            <span className="font-semibold text-xs ml-auto">{inr(p.amount)}</span>
+function EventRow({ event }: { event: WsEvent }) {
+  const time = arrival(event).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  switch (event.type) {
+    case 'TRANSACTION_FIRED': {
+      const p = event.payload;
+      return (
+        <Row icon={<ArrowLeftRight className={iconClass} strokeWidth={1.5} />}>
+          <div className="flex items-center gap-1.5 flex-wrap text-sm">
+            <span className="id text-[13px]">{p.sender}</span>
+            <span className="text-mute">to</span>
+            <span className="id text-[13px]">{p.receiver}</span>
+            <span className="font-medium num ml-auto">{inr(p.amount, 0)}</span>
           </div>
-          <div className="flex items-center gap-2 mt-0.5">
-            <span className="text-[11px] text-neutral-500 font-mono">{p.channel}</span>
-            <span className="text-[11px] text-neutral-400">{p.transaction_ref}</span>
-            <span className="text-[11px] text-neutral-400 ml-auto">{time}</span>
+          <div className={`${metaClass} flex gap-2`}>
+            <span className="font-mono">{p.channel}</span>
+            <span className="font-mono">{p.transaction_ref}</span>
+            <span className="ml-auto num">{time}</span>
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (event.type === 'TRACE_STARTED') {
-    const p = event.payload;
-    return (
-      <div className="flex items-start gap-2.5 py-2 border-b border-neutral-100 last:border-0 animate-in fade-in slide-in-from-top-1 duration-300">
-        <Activity className="w-3.5 h-3.5 mt-0.5 text-blue-500 shrink-0" />
-        <div className="flex-1 min-w-0">
-          <div className="text-xs font-semibold text-blue-700">Trace started — {p.case_ref}</div>
-          <div className="text-[11px] text-neutral-500 mt-0.5">{p.policy} · {p.direction} · max {p.max_hops} hops · {time}</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (event.type === 'TRACE_COMPLETED') {
-    const p = event.payload;
-    return (
-      <div className="flex items-start gap-2.5 py-2 border-b border-neutral-100 last:border-0 animate-in fade-in slide-in-from-top-1 duration-300">
-        <Activity className="w-3.5 h-3.5 mt-0.5 text-emerald-500 shrink-0" />
-        <div className="flex-1 min-w-0">
-          <div className="text-xs font-semibold text-emerald-700">Trace completed — {p.discovered_accounts} accounts · {p.endpoints_count} off-ramps · {p.cycles_detected} cycles</div>
-          <div className="text-[11px] text-neutral-500 mt-0.5">Attributed {inr(p.total_attributed)} · {time}</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (event.type === 'IDENTITY_DECISION') {
-    const p = event.payload;
-    const approved = p.decision === 'APPROVED';
-    return (
-      <div className="flex items-start gap-2.5 py-2 border-b border-neutral-100 last:border-0 animate-in fade-in slide-in-from-top-1 duration-300">
-        <KeyRound className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${approved ? 'text-emerald-500' : 'text-red-500'}`} />
-        <div className="flex-1 min-w-0">
-          <div className={`text-xs font-semibold ${approved ? 'text-emerald-700' : 'text-red-700'}`}>
-            Identity {approved ? 'approved' : 'rejected'} — {p.pseudo_id}
+        </Row>
+      );
+    }
+    case 'TRACE_STARTED': {
+      const p = event.payload;
+      return (
+        <Row icon={<Activity className={iconClass} strokeWidth={1.5} />}>
+          <div className="text-sm font-medium">Trace started for {p.case_ref}</div>
+          <div className={metaClass}>
+            {p.policy} · {p.direction} · up to {p.max_hops} hops · <span className="num">{time}</span>
           </div>
-          <div className="text-[11px] text-neutral-500 mt-0.5">
-            {approved ? `Fields: ${p.disclosed_fields.join(', ')}` : 'No fields disclosed'} · by {p.reviewer} · {time}
+        </Row>
+      );
+    }
+    case 'TRACE_COMPLETED': {
+      const p = event.payload;
+      return (
+        <Row icon={<Activity className={iconClass} strokeWidth={1.5} />}>
+          <div className="text-sm font-medium">
+            Trace completed: {p.discovered_accounts} accounts, {p.endpoints_count} off-ramps, {p.cycles_detected} cycles
           </div>
-        </div>
-      </div>
-    );
+          <div className={metaClass}>
+            <span className="num">{inr(p.total_attributed, 0)}</span> attributed · <span className="num">{time}</span>
+          </div>
+        </Row>
+      );
+    }
+    case 'IDENTITY_DECISION': {
+      const p = event.payload;
+      const approved = p.decision === 'APPROVED';
+      return (
+        <Row icon={<KeyRound className={iconClass} strokeWidth={1.5} />}>
+          <div className="text-sm font-medium">
+            <span className={approved ? 'text-emerald-700' : 'text-red-700'}>{approved ? 'Approved' : 'Rejected'}</span>{' '}
+            identity request for <span className="id text-[13px]">{p.pseudo_id}</span>
+          </div>
+          <div className={metaClass}>
+            {approved ? `Disclosed ${p.disclosed_fields.join(', ')}` : 'No fields disclosed'} · {p.reviewer} ·{' '}
+            <span className="num">{time}</span>
+          </div>
+        </Row>
+      );
+    }
+    default:
+      return null;
   }
-
-  return null;
 }
+
+function Row({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <li className="flex items-start gap-2.5 py-2.5 border-b border-line last:border-0">
+      {icon}
+      <div className="flex-1 min-w-0">{children}</div>
+    </li>
+  );
+}
+
+const STATUS: Record<WsStatus, { dot: string; label: string }> = {
+  open: { dot: 'bg-flame-500', label: 'Live' },
+  connecting: { dot: 'bg-neutral-400', label: 'Connecting' },
+  closed: { dot: 'bg-red-500', label: 'Disconnected' },
+  error: { dot: 'bg-red-500', label: 'Disconnected' },
+};
 
 export const LiveFeedPanel: React.FC<LiveFeedPanelProps> = ({ events, wsStatus, onClose }) => {
-  const [entries, setEntries] = useState<FeedEntry[]>([]);
-  const counter = useRef(0);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (events.length === 0) return;
-    const latest = events[events.length - 1];
-    setEntries((prev) => {
-      const next = [{ id: counter.current++, event: latest, at: new Date() }, ...prev].slice(0, 50);
-      return next;
-    });
-  }, [events]);
-
-  const statusColor = wsStatus === 'open' ? 'bg-emerald-400' : wsStatus === 'connecting' ? 'bg-amber-400' : 'bg-red-400';
-  const statusLabel = wsStatus === 'open' ? 'Live' : wsStatus === 'connecting' ? 'Connecting…' : 'Disconnected';
+  const rows = events.slice(-MAX_ROWS).reverse();
+  const status = STATUS[wsStatus];
 
   return (
-    <div className="card flex flex-col" style={{ height: 320 }}>
-      {/* Header */}
+    <section className="card flex flex-col h-80" aria-label="Live feed">
       <div className="flex items-center justify-between px-4 py-3 border-b border-line shrink-0">
         <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${statusColor} ${wsStatus === 'open' ? 'animate-pulse' : ''}`} />
-          <span className="font-semibold text-sm">Live feed</span>
-          <span className="text-xs text-neutral-400">{statusLabel}</span>
+          <span className={`w-2 h-2 rounded-full ${status.dot}`} />
+          <h2 className="font-sans font-medium text-sm tracking-normal">Live feed</h2>
+          <span className="text-xs text-mute">{status.label}</span>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-neutral-400">{entries.length} events</span>
+          <span className="text-xs text-mute num">{rows.length} events</span>
           {onClose && (
-            <button onClick={onClose} className="text-neutral-400 hover:text-neutral-700">
+            <button onClick={onClose} aria-label="Close live feed" className="text-neutral-400 hover:text-black transition-colors">
               <X className="w-4 h-4" />
             </button>
           )}
         </div>
       </div>
 
-      {/* Feed */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4">
-        {entries.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-neutral-400 text-sm">
-            {wsStatus === 'open' ? 'Waiting for events…' : 'WebSocket not connected'}
+      <div className="flex-1 overflow-y-auto px-4" aria-live="polite">
+        {rows.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-mute text-sm">
+            {wsStatus === 'open' ? 'Waiting for events' : 'Not connected'}
           </div>
         ) : (
-          entries.map((entry) => <EventRow key={entry.id} entry={entry} />)
+          <ul>
+            {rows.map((event) => (
+              <EventRow key={receivedKey(event)} event={event} />
+            ))}
+          </ul>
         )}
       </div>
-    </div>
+    </section>
   );
 };
+
+// Stable React key per event object.
+const keys = new WeakMap<WsEvent, number>();
+let nextKey = 0;
+function receivedKey(event: WsEvent): number {
+  let k = keys.get(event);
+  if (k === undefined) {
+    k = nextKey++;
+    keys.set(event, k);
+  }
+  return k;
+}
