@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { UserCheck, Clock, Lock } from 'lucide-react';
 import { api } from '../api/client';
-import { Case, IdentityRequest, UserRole } from '../types';
+import { Case, IdentityDisclosure, IdentityRequest, UserRole } from '../types';
 import { Modal, PageHeader, Pill } from '../components/ui';
 import { LiveFeedPanel, WsEvent } from '../components/ui/LiveFeedPanel';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -18,7 +18,15 @@ const FIELDS = [
   { id: 'bank_branch', label: 'Bank branch' },
   { id: 'email', label: 'Email address' },
   { id: 'address', label: 'Physical address' },
+  { id: 'id_type', label: 'ID type' },
+  { id: 'id_number', label: 'ID number' },
 ];
+const fieldLabel = (id: string) => FIELDS.find((f) => f.id === id)?.label ?? id;
+
+// Demo identities for the two roles. The backend refuses self-approval and releases
+// a disclosure only to the investigator who made the request.
+const INVESTIGATOR = 'lead_investigator';
+const REVIEWER = 'compliance_officer_apex';
 
 export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleSwitch }) => {
   const [cases, setCases] = useState<Case[]>([]);
@@ -33,6 +41,22 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
   const [newPseudoId, setNewPseudoId] = useState('');
   const [newJustification, setNewJustification] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Disclosed identities, fetched one request at a time (each fetch is an audited access)
+  const [disclosures, setDisclosures] = useState<Record<string, IdentityDisclosure['fields']>>({});
+  const [revealing, setRevealing] = useState<string | null>(null);
+
+  async function revealDisclosure(requestId: string) {
+    setRevealing(requestId);
+    try {
+      const d = await api.getIdentityDisclosure(requestId, INVESTIGATOR);
+      setDisclosures((prev) => ({ ...prev, [requestId]: d.fields }));
+    } catch (err: any) {
+      alert(`Could not open disclosure: ${err.message}`);
+    } finally {
+      setRevealing(null);
+    }
+  }
 
   // WS feed for identity events
   const [feedEvents, setFeedEvents] = useState<WsEvent[]>([]);
@@ -73,7 +97,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
       await api.submitIdentityRequest({
         case_id: cases[0].id,
         account_pseudo_id: newPseudoId,
-        requested_by: 'lead_investigator',
+        requested_by: INVESTIGATOR,
         justification: newJustification,
       });
       setNewPseudoId('');
@@ -92,7 +116,7 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
     try {
       await api.reviewIdentityRequest(selectedRequest.id, {
         status: reviewAction,
-        reviewed_by: 'compliance_officer_apex',
+        reviewed_by: REVIEWER,
         review_notes: reviewNotes || (reviewAction === 'APPROVED' ? 'Statutory justification verified.' : 'Insufficient legal basis.'),
         disclosed_fields: reviewAction === 'APPROVED' ? allowedFields : [],
       });
@@ -184,32 +208,43 @@ export const IdentityPage: React.FC<IdentityPageProps> = ({ currentRole, onRoleS
 
               <p className="rounded-lg bg-neutral-100 p-3.5">{req.justification}</p>
 
-              {req.status === 'APPROVED' && req.disclosed_data && (
+              {req.status === 'APPROVED' && (
                 <div className="rounded-xl border-2 border-black p-5">
-                  <div className="flex items-center justify-between mb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <span className="font-medium">Disclosed identity (synthetic)</span>
                     <span className="text-sm text-mute">Approved by {req.reviewed_by}</span>
                   </div>
-                  <dl className="grid sm:grid-cols-2 gap-4">
-                    {[
-                      ['real_name', 'Account holder'],
-                      ['real_account_number', 'Account number'],
-                      ['phone', 'Phone'],
-                      ['bank_branch', 'Branch'],
-                    ].map(([k, label]) => {
-                      const v = req.disclosed_data?.[k];
-                      return (
-                        <div key={k}>
-                          <dt className="text-sm text-mute">{label}</dt>
-                          {v ? (
-                            <dd className="font-semibold">{v}</dd>
-                          ) : (
-                            <dd className="flex items-center gap-1.5 text-mute"><Lock className="w-3.5 h-3.5" />Masked</dd>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </dl>
+                  {disclosures[req.id] ? (
+                    <dl className="grid sm:grid-cols-2 gap-4">
+                      {(req.disclosed_fields ?? []).map((k) => {
+                        const v = disclosures[req.id][k];
+                        return (
+                          <div key={k}>
+                            <dt className="text-sm text-mute">{fieldLabel(k)}</dt>
+                            <dd className="font-medium">{v || '—'}</dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="flex items-center gap-1.5 text-mute">
+                        <Lock className="w-3.5 h-3.5" />
+                        {(req.disclosed_fields ?? []).map(fieldLabel).join(', ')}
+                      </span>
+                      {currentRole === 'investigator' && req.requested_by === INVESTIGATOR ? (
+                        <button
+                          onClick={() => revealDisclosure(req.id)}
+                          disabled={revealing === req.id}
+                          className="btn-dark"
+                        >
+                          {revealing === req.id ? 'Opening…' : 'Show disclosed fields'}
+                        </button>
+                      ) : (
+                        <span className="text-sm text-mute">Visible to {req.requested_by} only</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

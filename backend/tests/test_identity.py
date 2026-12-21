@@ -26,7 +26,7 @@ def test_identity_request_workflow(db: Session):
     assert req.reviewed_by is None
 
     # Step 2: Unauthorized / pending access returns None
-    disclosed_pending = IdentityService.get_disclosed_identity(db, req.id)
+    disclosed_pending = IdentityService.get_disclosed_identity(db, req.id, actor="investigator_lead")
     assert disclosed_pending is None
 
     # Step 3: Reviewer approves with specific permitted fields
@@ -42,7 +42,7 @@ def test_identity_request_workflow(db: Session):
     assert approved_req.status == RequestStatus.APPROVED
 
     # Step 4: Disclosed payload contains ONLY permitted fields (least-privilege)
-    disclosed_data = IdentityService.get_disclosed_identity(db, req.id)
+    disclosed_data = IdentityService.get_disclosed_identity(db, req.id, actor="investigator_lead")
     assert disclosed_data is not None
     assert "real_name" in disclosed_data
     assert "phone" in disclosed_data
@@ -71,4 +71,4 @@ def test_identity_request_rejection(db: Session):
     )
 
     assert rejected_req.status == RequestStatus.REJECTED
-    assert IdentityService.get_disclosed_identity(db, req.id) is None
+    assert IdentityService.get_disclosed_identity(db, req.id, actor="investigator_lead") is None

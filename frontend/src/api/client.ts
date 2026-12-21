@@ -9,6 +9,7 @@ import {
   AccountAssessment,
   ReconciliationSummary,
   IdentityRequest,
+  IdentityDisclosure,
   ScreeningCandidate,
   AuditEvent,
 } from '../types';
@@ -26,7 +27,12 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Request failed with status ${res.status}`);
+    const detail = errorData.detail;
+    // FastAPI validation errors arrive as a list of { msg } objects
+    const message = Array.isArray(detail)
+      ? detail.map((d: { msg?: string }) => d.msg ?? String(d)).join('; ')
+      : detail;
+    throw new Error(message || `Request failed with status ${res.status}`);
   }
 
   return res.json();
@@ -98,6 +104,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  getIdentityDisclosure: (requestId: string, viewer: string) =>
+    fetchJson<IdentityDisclosure>(
+      `${API_BASE}/identity/requests/${requestId}/disclosure?viewer=${encodeURIComponent(viewer)}`
+    ),
   reviewIdentityRequest: (
     requestId: string,
     data: {

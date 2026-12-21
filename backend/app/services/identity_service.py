@@ -16,6 +16,22 @@ from app.models.identity import IdentityMapping, IdentityRequest, RequestStatus
 from app.services.audit_service import AuditService
 
 
+class IdentityError(Exception):
+    """Base class for identity workflow errors; the router maps each to an HTTP status."""
+
+
+class IdentityNotFound(IdentityError):
+    pass
+
+
+class IdentityConflict(IdentityError):
+    pass
+
+
+class IdentityForbidden(IdentityError):
+    pass
+
+
 class IdentityService:
     @staticmethod
     def create_request(
@@ -26,9 +42,11 @@ class IdentityService:
         justification: str,
     ) -> IdentityRequest:
         """Submit a purpose-bound identity resolution request."""
+        if not db.query(Case).filter(Case.id == case_id).first():
+            raise IdentityNotFound(f"Case {case_id} not found.")
         account = db.query(Account).filter(Account.id == account_id).first()
         if not account:
-            raise ValueError(f"Account {account_id} not found.")
+            raise IdentityNotFound(f"Account {account_id} not found.")
 
         req = IdentityRequest(
             case_id=case_id,
@@ -68,7 +86,17 @@ class IdentityService:
         """Approve or reject an identity resolution request (Reviewer/Bank Compliance role)."""
         req = db.query(IdentityRequest).filter(IdentityRequest.id == request_id).first()
         if not req:
-            raise ValueError("Identity request not found.")
+            raise IdentityNotFound("Identity request not found.")
+        if status not in (RequestStatus.APPROVED, RequestStatus.REJECTED):
+            raise IdentityConflict("A review must approve or reject the request.")
+        # A decision is final: re-reviewing could widen a disclosure or reverse a rejection.
+        if req.status != RequestStatus.PENDING:
+            raise IdentityConflict(f"Request was already {req.status.value.lower()}.")
+        # Separation of duties: the requester cannot approve their own request.
+        if reviewer == req.requested_by:
+            raise IdentityForbidden("The requester cannot review their own request.")
+        if status == RequestStatus.APPROVED and not disclosed_fields:
+            raise IdentityConflict("An approval must list at least one field to disclose.")
 
         req.status = status
         req.reviewed_by = reviewer
@@ -76,7 +104,7 @@ class IdentityService:
         req.reviewed_at = datetime.now(timezone.utc)
 
         if status == RequestStatus.APPROVED:
-            req.disclosed_fields = disclosed_fields or ["real_name", "phone", "real_account_number"]
+            req.disclosed_fields = list(dict.fromkeys(disclosed_fields))
         else:
             req.disclosed_fields = None
 
@@ -102,14 +130,23 @@ class IdentityService:
     def get_disclosed_identity(
         db: Session,
         request_id: UUID,
-        actor: str = "investigator",
+        actor: str,
     ) -> Optional[Dict[str, Any]]:
-        """Retrieve permitted identity fields ONLY if the request is APPROVED."""
+        """Return the approved identity fields to the investigator who requested them.
+
+        Every call is an audited access by `actor`. Returns None, and logs a denial, when
+        the request is not approved or `actor` is not its requester.
+        """
         req = db.query(IdentityRequest).filter(IdentityRequest.id == request_id).first()
         if not req:
-            raise ValueError("Identity request not found.")
+            raise IdentityNotFound("Identity request not found.")
 
+        denial = None
         if req.status != RequestStatus.APPROVED:
+            denial = f"Attempted to access identity on {req.status.value} request."
+        elif actor != req.requested_by:
+            denial = "Only the requesting investigator may view the disclosure."
+        if denial:
             AuditService.log(
                 db=db,
                 actor=actor,
@@ -117,7 +154,7 @@ class IdentityService:
                 target_type="identity_request",
                 target_id=str(req.id),
                 result="DENIED",
-                reason=f"Attempted to access identity on {req.status.value} request.",
+                reason=denial,
             )
             return None
 

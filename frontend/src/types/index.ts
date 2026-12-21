@@ -232,7 +232,14 @@ export interface IdentityRequest {
   disclosed_fields?: string[];
   requested_at: string;
   reviewed_at?: string;
-  disclosed_data?: Record<string, string>;
+}
+
+/** Approved identity fields, released only to the requesting investigator (audited). */
+export interface IdentityDisclosure {
+  request_id: string;
+  account_pseudo_id?: string;
+  viewer: string;
+  fields: Record<string, string | null>;
 }
 
 export interface ScreeningCandidate {

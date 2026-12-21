@@ -19,6 +19,7 @@ from app.routers.cases import (
     run_case_trace,
 )
 from app.routers.identity import (
+    get_identity_disclosure,
     get_identity_request,
     list_identity_requests,
     review_identity_request,
@@ -118,7 +119,6 @@ def test_identity_workflow_endpoints(db: Session):
     )
     req = submit_identity_request(payload=req_payload, db=db)
     assert req.status == RequestStatus.PENDING
-    assert req.disclosed_data is None
 
     # Review request (Approve)
     review_payload = IdentityReview(
@@ -129,10 +129,11 @@ def test_identity_workflow_endpoints(db: Session):
     )
     approved = review_identity_request(request_id=req.id, payload=review_payload, db=db)
     assert approved.status == RequestStatus.APPROVED
-    assert approved.disclosed_data is not None
-    assert "real_name" in approved.disclosed_data
-    assert "phone" in approved.disclosed_data
-    assert "real_account_number" not in approved.disclosed_data
+    assert approved.disclosed_fields == ["real_name", "phone"]
+
+    # Identity values come only from the audited disclosure endpoint, to the requester
+    disclosure = get_identity_disclosure(request_id=req.id, viewer="investigator_lead", db=db)
+    assert set(disclosure.fields) == {"real_name", "phone"}
 
 
 def test_audit_events_endpoint(db: Session):
