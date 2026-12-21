@@ -1,5 +1,7 @@
 """Cases API router — central investigation case management & tracing endpoints."""
 
+import asyncio
+import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,6 +26,7 @@ from app.schemas.trace import GraphResponse, ReconciliationSummary, TraceRequest
 from app.services.audit_service import AuditService
 from app.services.provenance_engine import ProvenanceEngine, quantize_amount
 from app.services.trace_engine import TraceEngine
+from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
 
@@ -141,7 +144,7 @@ def run_case_trace(
     payload: TraceRequest,
     db: Session = Depends(get_db),
 ):
-    """Execute a temporal trace on the case origin."""
+    """Execute a temporal trace on the case origin, broadcasting WS progress events."""
     case = db.query(Case).filter(Case.id == case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="Case not found.")
@@ -149,6 +152,21 @@ def run_case_trace(
     origin = db.query(Origin).filter(Origin.case_id == case.id).first()
     if not origin:
         raise HTTPException(status_code=400, detail="Case does not have an active origin configured.")
+
+    room = str(case_id)
+
+    # Broadcast TRACE_STARTED before execution
+    ws_manager.broadcast_sync(room, {
+        "type": "TRACE_STARTED",
+        "payload": {
+            "case_id": room,
+            "case_ref": case.case_ref,
+            "origin_ref": origin.origin_ref,
+            "policy": payload.allocation_policy.value if hasattr(payload.allocation_policy, "value") else str(payload.allocation_policy),
+            "direction": payload.direction.value if hasattr(payload.direction, "value") else str(payload.direction),
+            "max_hops": payload.max_hops,
+        },
+    })
 
     trace_run = TraceEngine.execute_trace(
         db=db,
@@ -160,6 +178,29 @@ def run_case_trace(
         window_start=payload.window_start,
         window_end=payload.window_end,
     )
+
+    # After trace completes, fetch graph data and broadcast TRACE_COMPLETED
+    try:
+        graph = TraceEngine.get_graph_data(db, trace_run.id)
+        ws_manager.broadcast_sync(room, {
+            "type": "TRACE_COMPLETED",
+            "payload": {
+                "case_id": room,
+                "trace_run_id": str(trace_run.id),
+                "status": trace_run.status.value,
+                "policy": trace_run.allocation_policy.value,
+                "total_attributed": float(trace_run.total_attributed),
+                "discovered_accounts": trace_run.total_accounts_discovered,
+                "endpoints_count": trace_run.total_endpoints,
+                "cycles_detected": trace_run.cycles_detected,
+                "nodes": graph["nodes"],
+                "edges": graph["edges"],
+                "summary": graph["summary"],
+            },
+        })
+    except Exception as exc:
+        logging.getLogger(__name__).warning("WS TRACE_COMPLETED broadcast failed: %s", exc)
+
     return trace_run
 
 

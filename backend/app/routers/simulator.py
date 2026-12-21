@@ -1,5 +1,6 @@
 """Simulator API router — interactive bank simulation controls."""
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Optional
@@ -17,6 +18,7 @@ from app.services.audit_service import AuditService
 from app.services.provenance_engine import quantize_amount
 from app.services.seed_data import seed_database
 from app.services.transaction_service import TransactionService
+from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
 
@@ -110,9 +112,25 @@ def execute_simulated_transfer(
         },
     )
 
-    return {
+    result = {
         "status": "success",
         "transaction_ref": tx.transaction_ref,
         "sender_balance_after": float(sender.current_balance),
         "receiver_balance_after": float(receiver.current_balance),
     }
+
+    # Broadcast to all global WS subscribers (simulator ticker — Idea #2)
+    ws_manager.broadcast_global_sync({
+        "type": "TRANSACTION_FIRED",
+        "payload": {
+            "transaction_ref": tx.transaction_ref,
+            "sender": sender.pseudo_id,
+            "receiver": receiver.pseudo_id,
+            "amount": float(tx.amount),
+            "channel": tx.channel.value,
+            "timestamp": tx.timestamp.isoformat(),
+            "description": tx.description or "",
+        },
+    })
+
+    return result

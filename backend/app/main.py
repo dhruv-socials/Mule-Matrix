@@ -18,6 +18,7 @@ from app.routers import (
     simulator,
     transactions,
 )
+from app.routers.ws_router import ws_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -74,6 +75,7 @@ app.include_router(simulator.router, prefix="/api/simulator", tags=["Simulator"]
 app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
 app.include_router(identity.router, prefix="/api/identity", tags=["Identity"])
 app.include_router(audit.router, prefix="/api/audit", tags=["Audit"])
+app.include_router(ws_router, tags=["WebSocket"])
 
 
 @app.get("/health", tags=["Health"])

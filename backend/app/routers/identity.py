@@ -1,5 +1,6 @@
 """Identity API router — bank-controlled identity resolution workflow."""
 
+import asyncio
 from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -14,6 +15,7 @@ from app.schemas.identity import (
     IdentityReview,
 )
 from app.services.identity_service import IdentityService
+from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
 
@@ -75,6 +77,23 @@ def submit_identity_request(
         requested_by=payload.requested_by,
         justification=payload.justification,
     )
+
+    # Broadcast new request creation to reviewer channel
+    acc = req.account
+    event_payload = {
+        "type": "IDENTITY_REQUEST_CREATED",
+        "payload": {
+            "request_id": str(req.id),
+            "case_id": str(req.case_id),
+            "pseudo_id": acc.pseudo_id if acc else None,
+            "requested_by": req.requested_by,
+            "justification": req.justification,
+        },
+    }
+    ws_manager.broadcast_sync("identity", event_payload)
+    if req.case_id:
+        ws_manager.broadcast_sync(str(req.case_id), event_payload)
+
     return _to_request_response(req, db)
 
 
@@ -109,4 +128,23 @@ def review_identity_request(
         review_notes=payload.review_notes,
         disclosed_fields=payload.disclosed_fields,
     )
+
+    # Broadcast identity decision to all subscribers (Idea #3)
+    acc = updated_req.account
+    decision_event = {
+        "type": "IDENTITY_DECISION",
+        "payload": {
+            "request_id": str(updated_req.id),
+            "case_id": str(updated_req.case_id),
+            "pseudo_id": acc.pseudo_id if acc else None,
+            "decision": updated_req.status.value,
+            "disclosed_fields": updated_req.disclosed_fields or [],
+            "reviewer": payload.reviewed_by,
+            "review_notes": payload.review_notes or "",
+        },
+    }
+    ws_manager.broadcast_sync("identity", decision_event)
+    if updated_req.case_id:
+        ws_manager.broadcast_sync(str(updated_req.case_id), decision_event)
+
     return _to_request_response(updated_req, db)
