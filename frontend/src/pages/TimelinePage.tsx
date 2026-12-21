@@ -56,7 +56,7 @@ export const TimelinePage: React.FC = () => {
                         {isSeed && <Pill tone="black">Seed transaction</Pill>}
                         {cashOut && <Pill tone="orange">Cash-out</Pill>}
                       </div>
-                      <span className="font-display text-xl font-bold num">{inr(tx.amount)}</span>
+                      <span className="font-display text-xl font-medium num">{inr(tx.amount)}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 mt-3">

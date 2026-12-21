@@ -47,11 +47,11 @@ export const AssessmentPage: React.FC = () => {
       />
 
       <section className="card card-pad">
-        <h2 className="text-xl font-bold mb-4">How the score is built</h2>
+        <h2 className="text-xl font-medium mb-4">How the score is built</h2>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           {DIMENSIONS.map((d) => (
             <div key={d.label} className="rounded-xl bg-neutral-100 p-4">
-              <div className="font-display text-3xl font-bold num">{d.weight}</div>
+              <div className="font-display text-3xl font-medium num">{d.weight}</div>
               <div className="text-mute">{d.label}</div>
             </div>
           ))}
@@ -107,11 +107,11 @@ export const AssessmentPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3 mb-5">
             <div className="rounded-xl bg-neutral-100 p-4">
               <div className="text-mute">Composite confidence</div>
-              <div className="font-display text-3xl font-bold num">{Math.round(selected.confidence_score * 100)}%</div>
+              <div className="font-display text-3xl font-medium num">{Math.round(selected.confidence_score * 100)}%</div>
             </div>
             <div className="rounded-xl bg-black text-white p-4">
               <div className="text-neutral-400">Attributed exposure</div>
-              <div className="font-display text-2xl font-bold text-flame-500 num">{inr(selected.attributed_amount)}</div>
+              <div className="font-display text-2xl font-medium text-flame-500 num">{inr(selected.attributed_amount)}</div>
             </div>
           </div>
 
@@ -134,7 +134,7 @@ export const AssessmentPage: React.FC = () => {
 
           {Array.isArray(selected.evidence) && selected.evidence.length > 0 && (
             <div className="mt-6">
-              <h4 className="font-bold mb-2">Supporting evidence</h4>
+              <h4 className="font-medium mb-2">Supporting evidence</h4>
               <ul className="space-y-2">
                 {selected.evidence.map((ev: any, i: number) => (
                   <li key={i} className="rounded-lg border border-line p-3">

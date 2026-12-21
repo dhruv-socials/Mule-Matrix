@@ -100,7 +100,7 @@ export const SimulatorPage: React.FC = () => {
 
       <div className="grid lg:grid-cols-3 gap-6 items-start">
         <section className="card card-pad">
-          <h2 className="text-xl font-bold mb-4">Send a transfer</h2>
+          <h2 className="text-xl font-medium mb-4">Send a transfer</h2>
           <form onSubmit={handleTransfer} className="space-y-4">
             <div>
               <label className="label">From</label>
@@ -145,7 +145,7 @@ export const SimulatorPage: React.FC = () => {
         </section>
 
         <section className="lg:col-span-2 card card-pad">
-          <h2 className="text-xl font-bold mb-4">Institutions ({banks.length})</h2>
+          <h2 className="text-xl font-medium mb-4">Institutions ({banks.length})</h2>
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>

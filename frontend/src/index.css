@@ -9,7 +9,8 @@
     font-size: 15px;
     line-height: 1.55;
   }
-  h1, h2, h3, h4 { @apply font-display tracking-tight; }
+  h1, h2, h3, h4 { @apply font-display; }
+  h1, h2 { @apply tracking-tight; }
   ::selection { background: #FF6A13; color: #000; }
   :focus-visible { outline: 2px solid #FF6A13; outline-offset: 2px; }
 }

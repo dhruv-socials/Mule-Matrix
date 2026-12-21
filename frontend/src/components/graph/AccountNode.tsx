@@ -58,7 +58,7 @@ export const AccountNode = memo(({ data, selected }: AccountNodeProps) => {
 
       <div className={`mt-3 rounded-lg px-3 py-2 ${inner}`}>
         <div className={`text-[13px] ${sub}`}>Attributed</div>
-        <div className="font-display text-[20px] font-bold leading-tight num">{inr(data.attributed_amount)}</div>
+        <div className="font-display text-[20px] font-medium leading-tight num">{inr(data.attributed_amount)}</div>
         {cat === 'LIKELY_MULE' && (
           <div className="text-[13px] font-medium mt-0.5">
             {Math.round(data.confidence_score * 100)}% suspicion

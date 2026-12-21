@@ -53,7 +53,7 @@ export const PageHeader: React.FC<{
 }> = ({ title, subtitle, actions }) => (
   <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
     <div className="max-w-3xl">
-      <h1 className="text-[32px] leading-[1.1] font-bold">{title}</h1>
+      <h1 className="text-[32px] leading-[1.1] font-medium">{title}</h1>
       {subtitle && <p className="text-[16px] text-mute mt-2">{subtitle}</p>}
     </div>
     {actions}
@@ -67,7 +67,7 @@ export const StatStrip: React.FC<{
     {items.map((it) => (
       <div key={it.label} className="p-6">
         <div className="text-sm text-mute">{it.label}</div>
-        <div className="font-display text-[30px] font-bold leading-tight mt-1 num">{it.value}</div>
+        <div className="font-display text-[30px] font-medium leading-tight mt-1 num">{it.value}</div>
         {it.note && <div className="text-sm text-mute mt-1">{it.note}</div>}
       </div>
     ))}
@@ -110,6 +110,6 @@ export const FlowBar: React.FC<{
 
 export const Modal: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-    <div className="bg-white rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-7 shadow-2xl">{children}</div>
+    <div className="bg-white rounded-2xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-7 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">{children}</div>
   </div>
 );

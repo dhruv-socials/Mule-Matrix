@@ -21,9 +21,9 @@ export const NodeDetailsDrawer: React.FC<NodeDetailsDrawerProps> = ({ node, edge
   if (!node && !edge) return null;
 
   return (
-    <aside className="absolute top-4 right-4 z-20 w-[380px] max-h-[calc(100%-2rem)] overflow-y-auto bg-white border border-black rounded-2xl p-6 shadow-2xl">
+    <aside className="absolute top-4 right-4 z-20 w-[380px] max-h-[calc(100%-2rem)] overflow-y-auto bg-white border border-black rounded-2xl p-6 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
       <div className="flex items-start justify-between gap-3 mb-4">
-        <h3 className="text-xl font-bold">{node ? 'Account' : 'Transaction'}</h3>
+        <h3 className="text-xl font-medium">{node ? 'Account' : 'Transaction'}</h3>
         <button onClick={onClose} aria-label="Close details" className="p-1.5 -mr-1.5 rounded-lg hover:bg-neutral-100">
           <X className="w-5 h-5" />
         </button>
@@ -40,7 +40,7 @@ export const NodeDetailsDrawer: React.FC<NodeDetailsDrawerProps> = ({ node, edge
 
           <div className="rounded-xl bg-black text-white p-4 mb-4">
             <div className="text-sm text-neutral-400">Attributed suspicious value</div>
-            <div className="font-display text-[30px] font-bold text-flame-500 num leading-tight">
+            <div className="font-display text-[30px] font-medium text-flame-500 num leading-tight">
               {inr(node.attributed_amount)}
             </div>
             <p className="text-sm text-neutral-400 mt-1">

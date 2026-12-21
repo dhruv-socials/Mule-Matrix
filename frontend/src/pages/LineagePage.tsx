@@ -38,7 +38,7 @@ export const LineagePage: React.FC = () => {
       {recon && (
         <section className="card card-pad">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <h2 className="text-xl font-bold">Where the {inr(recon.origin_amount, 0)} ended up</h2>
+            <h2 className="text-xl font-medium">Where the {inr(recon.origin_amount, 0)} ended up</h2>
             <Pill tone={balanced ? 'green' : 'red'}>
               {balanced ? 'Balanced to the rupee' : `Discrepancy ${inr(recon.discrepancy)}`}
             </Pill>
@@ -55,7 +55,7 @@ export const LineagePage: React.FC = () => {
             ].map(([k, v]) => (
               <div key={k}>
                 <div className="text-mute">{k}</div>
-                <div className="font-display text-2xl font-bold num">{v}</div>
+                <div className="font-display text-2xl font-medium num">{v}</div>
               </div>
             ))}
           </div>
@@ -86,7 +86,7 @@ export const LineagePage: React.FC = () => {
       )}
 
       <section className="card card-pad">
-        <h2 className="text-xl font-bold mb-5">Lot tree</h2>
+        <h2 className="text-xl font-medium mb-5">Lot tree</h2>
 
         {root && (
           <div className="rounded-xl bg-black text-white p-5 flex flex-wrap items-center justify-between gap-6">
@@ -100,7 +100,7 @@ export const LineagePage: React.FC = () => {
             </div>
             <div>
               <div className="text-neutral-400">Attributed</div>
-              <div className="font-display text-2xl font-bold num">{inr(root.attributed_amount)}</div>
+              <div className="font-display text-2xl font-medium num">{inr(root.attributed_amount)}</div>
             </div>
             <Pill tone="orange">{root.status}</Pill>
           </div>

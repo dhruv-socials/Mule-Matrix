@@ -83,7 +83,7 @@ export const ScreeningPage: React.FC<ScreeningPageProps> = ({ onSelectCandidate 
                 <Icon className="w-5 h-5" />
               </div>
               <div className="flex-1 min-w-[260px]">
-                <div className="text-lg font-bold font-display">{t.name}</div>
+                <div className="text-lg font-medium font-display">{t.name}</div>
                 <div className="text-mute">{t.desc}</div>
               </div>
               <div className="flex-1 min-w-[240px] text-mute">
@@ -91,7 +91,7 @@ export const ScreeningPage: React.FC<ScreeningPageProps> = ({ onSelectCandidate 
                 {t.lookalike}
               </div>
               <div className="text-right w-20">
-                <div className="font-display text-3xl font-bold num leading-none">{count}</div>
+                <div className="font-display text-3xl font-medium num leading-none">{count}</div>
                 <div className="text-sm text-mute">flagged</div>
               </div>
             </div>
@@ -101,7 +101,7 @@ export const ScreeningPage: React.FC<ScreeningPageProps> = ({ onSelectCandidate 
 
       <section className="card card-pad">
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-          <h2 className="text-xl font-bold">
+          <h2 className="text-xl font-medium">
             {candidates.length} flagged of {totalScreened} screened accounts
           </h2>
           <span className="text-mute">Choose Investigate to open an account in the workspace.</span>

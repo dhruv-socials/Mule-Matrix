@@ -95,7 +95,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onTabChange, pendin
                       {item.label}
                     </span>
                     {item.badge ? (
-                      <span className="min-w-[22px] text-center text-[13px] font-bold px-1.5 py-0.5 rounded-full bg-flame-500 text-black">
+                      <span className="min-w-[22px] text-center text-[13px] font-medium px-1.5 py-0.5 rounded-full bg-flame-500 text-black">
                         {item.badge}
                       </span>
                     ) : null}

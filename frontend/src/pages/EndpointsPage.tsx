@@ -47,7 +47,7 @@ export const EndpointsPage: React.FC = () => {
       {/* Summary Flow */}
       <section className="card card-pad">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <h2 className="text-xl font-bold">Observable terminal off-ramps ({inr(totalAttributed, 0)})</h2>
+          <h2 className="text-xl font-medium">Observable terminal off-ramps ({inr(totalAttributed, 0)})</h2>
           <Pill tone="black">{endpoints.length} Terminal Sinks</Pill>
         </div>
 
@@ -57,7 +57,7 @@ export const EndpointsPage: React.FC = () => {
       {/* Detailed Table */}
       <section className="card overflow-hidden">
         <div className="card-pad border-b border-line">
-          <h2 className="text-xl font-bold">Terminal evidence & safeguard guarantees</h2>
+          <h2 className="text-xl font-medium">Terminal evidence & safeguard guarantees</h2>
           <p className="text-sm text-mute mt-1">
             An off-ramp is not defined as one single account. For every branch, the system records the terminal event, attributed sum, and boundary rationale.
           </p>
@@ -80,7 +80,7 @@ export const EndpointsPage: React.FC = () => {
                   <td className="td font-medium text-black">
                     {endpointLabel(ep.category)}
                   </td>
-                  <td className="td text-right font-display font-bold num text-black">
+                  <td className="td text-right font-display font-medium num text-black">
                     {inr(ep.attributed_amount)}
                   </td>
                   <td className="td">
