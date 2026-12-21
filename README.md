@@ -70,6 +70,7 @@
 
 - **Backend**: Python 3.11+, FastAPI, SQLAlchemy 2 (mapped columns, UUID PKs, exact `NUMERIC(18,2)` via `Decimal`), NetworkX, Pydantic v2, Alembic, Pytest.
 - **Frontend**: React 18, Vite, TypeScript, Tailwind CSS, `@xyflow/react` (React Flow), Lucide React.
+- **Real-Time WebSocket Layer**: Multi-channel pub/sub (/ws/investigation/{case_id}, /ws/global, /ws/identity) for live trace streaming, transaction ticker, and instant identity disclosure.
 - **Database**: PostgreSQL 16 (production/docker) and SQLite (zero-config local runtime / test isolation).
 - **Deployment**: Docker Compose for local PostgreSQL.
 
