@@ -5,7 +5,7 @@ to allow test overrides before first use.
 """
 
 from typing import Generator, Optional
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -80,6 +80,31 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables in the database."""
+    """Create all tables in the database, then add columns newer than the database."""
     from app import models  # noqa: F401
-    Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    Base.metadata.create_all(bind=engine)
+    _add_missing_columns(engine)
+
+
+# create_all() never alters existing tables, and the project has no migrations yet, so
+# columns added after a database was first created are added here. Lots created before
+# trace_run_id existed keep NULL and drop out of trace views until the demo is reset.
+_LATE_COLUMNS = {
+    "fund_lots": {"trace_run_id": "CHAR(32)"},
+}
+
+
+def _add_missing_columns(engine: Engine) -> None:
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    with engine.begin() as conn:
+        for table, columns in _LATE_COLUMNS.items():
+            if table not in tables:
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, sql_type in columns.items():
+                if name not in existing:
+                    if engine.dialect.name == "postgresql":
+                        sql_type = "UUID"
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}"))

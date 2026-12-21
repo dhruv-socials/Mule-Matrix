@@ -68,14 +68,11 @@ class TraceEngine:
             seed_receiver_id = seed_tx.receiver_account_id
             seed_sender_id = seed_tx.sender_account_id
 
-            # 2. Check for or create root lot
-            root_lot = (
-                db.query(FundLot)
-                .filter(FundLot.origin_id == origin.id, FundLot.parent_lot_id == None)
-                .first()
+            # 2. Each run splits its own root lot, so re-running (e.g. with another
+            # policy) starts from the full origin amount and leaves earlier runs intact.
+            root_lot = ProvenanceEngine.create_initial_lot(
+                db, origin, seed_receiver_id, trace_run_id=trace_run.id
             )
-            if not root_lot:
-                root_lot = ProvenanceEngine.create_initial_lot(db, origin, seed_receiver_id)
 
             # 3. Load all accounts and transactions for graph and pattern evaluation
             all_accounts = db.query(Account).all()
@@ -353,7 +350,7 @@ class TraceEngine:
 
         assessments = db.query(AccountAssessment).filter(AccountAssessment.trace_run_id == trace_run_id).all()
         endpoints = db.query(EndpointObservation).filter(EndpointObservation.trace_run_id == trace_run_id).all()
-        lots = db.query(FundLot).filter(FundLot.origin_id == trace_run.origin_id).all()
+        lots = db.query(FundLot).filter(FundLot.trace_run_id == trace_run_id).all()
 
         endpoint_map = {ep.account_id: ep for ep in endpoints}
         assessment_map = {a.account_id: a for a in assessments}
@@ -432,7 +429,7 @@ class TraceEngine:
                         })
                         edge_seen.add(edge_id)
 
-        reconciliation = ProvenanceEngine.reconcile_origin(db, origin)
+        reconciliation = ProvenanceEngine.reconcile_origin(db, origin, trace_run_id=trace_run.id)
 
         return {
             "nodes": nodes,

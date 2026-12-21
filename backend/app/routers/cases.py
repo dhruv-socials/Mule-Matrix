@@ -234,7 +234,22 @@ def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
     if not origin:
         return []
 
-    lots = db.query(FundLot).filter(FundLot.origin_id == origin.id).order_by(FundLot.hop_count, FundLot.created_at).all()
+    # Lots of the latest trace run; before any run, the origin's untraced root lot.
+    latest_trace = (
+        db.query(TraceRun)
+        .filter(TraceRun.origin_id == origin.id)
+        .order_by(TraceRun.started_at.desc())
+        .first()
+    )
+    lots = (
+        db.query(FundLot)
+        .filter(
+            FundLot.origin_id == origin.id,
+            FundLot.trace_run_id == (latest_trace.id if latest_trace else None),
+        )
+        .order_by(FundLot.hop_count, FundLot.created_at)
+        .all()
+    )
     res = []
     for lot in lots:
         acc = lot.current_account
@@ -359,7 +374,9 @@ def get_case_reconciliation(case_id: UUID, db: Session = Depends(get_db)):
     )
     policy = latest_trace.allocation_policy if latest_trace else AllocationPolicy.FIFO
 
-    recon = ProvenanceEngine.reconcile_origin(db, origin)
+    recon = ProvenanceEngine.reconcile_origin(
+        db, origin, trace_run_id=latest_trace.id if latest_trace else None
+    )
     return ReconciliationSummary(
         origin_amount=recon["origin_amount"],
         total_allocated=recon["total_accounted"],

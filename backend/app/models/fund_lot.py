@@ -32,6 +32,11 @@ class FundLot(Base):
     parent_lot_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("fund_lots.id"), nullable=True
     )
+    # Lots split during a trace belong to that run, so every run starts from the full
+    # origin amount and earlier runs stay intact. NULL marks the origin's untraced root lot.
+    trace_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("trace_runs.id"), nullable=True, index=True
+    )
     current_account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("accounts.id"), nullable=False
     )

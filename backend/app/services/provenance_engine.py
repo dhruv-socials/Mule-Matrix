@@ -17,7 +17,7 @@ from app.models.endpoint import EndpointCategory, EndpointObservation
 from app.models.fund_lot import FundLot, LotStatus
 from app.models.lineage_event import LineageEvent, LineageEventType
 from app.models.origin import Origin, OriginStatus
-from app.models.trace_run import AllocationPolicy
+from app.models.trace_run import AllocationPolicy, TraceRun
 from app.models.transaction import Transaction, TransactionStatus
 
 
@@ -71,13 +71,19 @@ class ProvenanceEngine:
         db: Session,
         origin: Origin,
         receiving_account_id: UUID,
+        trace_run_id: Optional[UUID] = None,
     ) -> FundLot:
-        """Create the root lot (hop 0) at the seed transaction's receiving account."""
+        """Create the root lot (hop 0) at the seed transaction's receiving account.
+
+        Without trace_run_id this is the origin's untraced root lot; with it, the root of
+        that trace run's own lot tree.
+        """
         lot_ref = f"LOT-{uuid4().hex[:8].upper()}"
         lot = FundLot(
             lot_ref=lot_ref,
             origin_id=origin.id,
             parent_lot_id=None,
+            trace_run_id=trace_run_id,
             current_account_id=receiving_account_id,
             attributed_amount=origin.origin_amount,
             remaining_amount=origin.origin_amount,
@@ -138,6 +144,7 @@ class ProvenanceEngine:
             lot_ref=f"LOT-{uuid4().hex[:8].upper()}",
             origin_id=parent_lot.origin_id,
             parent_lot_id=parent_lot.id,
+            trace_run_id=parent_lot.trace_run_id,
             current_account_id=destination_account_id,
             attributed_amount=alloc,
             remaining_amount=alloc,
@@ -238,19 +245,32 @@ class ProvenanceEngine:
         return None
 
     @staticmethod
-    def reconcile_origin(db: Session, origin: Origin) -> dict:
-        """Verify the conservation invariant for an origin:
+    def reconcile_origin(db: Session, origin: Origin, trace_run_id: Optional[UUID] = None) -> dict:
+        """Verify the conservation invariant for one trace run of an origin:
 
         Origin Amount = Sum(Active In-Transit / Leaf Balances)
                       + Sum(Terminal Off-ramp Endpoints: ATM, Merchant, External, Wallet)
                       + Sum(Retained Balances)
                       + Sum(Reversals)
+
+        Defaults to the origin's latest trace run. With no run yet, the untraced root
+        lot holds the whole amount as unresolved.
         """
+        if trace_run_id is None:
+            latest = (
+                db.query(TraceRun)
+                .filter(TraceRun.origin_id == origin.id)
+                .order_by(TraceRun.started_at.desc())
+                .first()
+            )
+            trace_run_id = latest.id if latest else None
+
         endpoints = (
             db.query(EndpointObservation)
-            .join(FundLot, EndpointObservation.lot_id == FundLot.id)
-            .filter(FundLot.origin_id == origin.id)
+            .filter(EndpointObservation.trace_run_id == trace_run_id)
             .all()
+            if trace_run_id
+            else []
         )
 
         terminal_offramp_amt = Decimal("0.00")
@@ -280,7 +300,11 @@ class ProvenanceEngine:
                 "reason": ep.reason,
             })
 
-        all_lots = db.query(FundLot).filter(FundLot.origin_id == origin.id).all()
+        all_lots = (
+            db.query(FundLot)
+            .filter(FundLot.origin_id == origin.id, FundLot.trace_run_id == trace_run_id)
+            .all()
+        )
         reversed_lots = [lot for lot in all_lots if lot.status == LotStatus.REVERSED]
         total_reversed = sum((lot.attributed_amount for lot in reversed_lots), Decimal("0.00"))
 
