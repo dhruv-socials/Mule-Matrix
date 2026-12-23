@@ -14,7 +14,7 @@ Start-Sleep -Seconds 3
 
 # 2. Start Frontend in separate window
 Write-Host "Starting Frontend on http://localhost:5173..." -ForegroundColor Yellow
-Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$rootDir\frontend'; Write-Host '--- Mule Matrix Frontend (Vite) ---' -ForegroundColor Green; pnpm run dev --host 0.0.0.0 --port 5173"
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$rootDir\frontend'; Write-Host '--- Mule Matrix Frontend (Vite) ---' -ForegroundColor Green; npm run dev -- --host 0.0.0.0 --port 5173"
 
 Start-Sleep -Seconds 3
 
