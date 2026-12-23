@@ -5,11 +5,12 @@ import logging
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from app.database import get_db
 from app.models.account import Account
 from app.models.assessment import AccountAssessment
+from app.models.bank import Bank
 from app.models.case import Case, CaseStatus
 from app.models.endpoint import EndpointObservation
 from app.models.fund_lot import FundLot
@@ -24,11 +25,56 @@ from app.schemas.fund_lot import FundLotResponse, LineageEventResponse
 from app.schemas.origin import OriginResponse
 from app.schemas.trace import GraphResponse, ReconciliationSummary, TraceRequest, TraceRunResponse
 from app.services.audit_service import AuditService
+from app.services.pattern_detector import indicator_codes, indicator_objects
 from app.services.provenance_engine import ProvenanceEngine, quantize_amount
 from app.services.trace_engine import TraceEngine
 from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
+
+
+def _resolve_run(db: Session, case_id: UUID, run_id: Optional[UUID] = None) -> Optional[TraceRun]:
+    """The run a case read is about: ?run_id= when given (must belong to the case), else
+    the latest COMPLETED run. Failed runs keep no lots, so they never become "latest"."""
+    if run_id is not None:
+        run = (
+            db.query(TraceRun)
+            .options(lazyload("*"))
+            .filter(TraceRun.id == run_id, TraceRun.case_id == case_id)
+            .first()
+        )
+        if run is None:
+            raise HTTPException(status_code=404, detail="Trace run not found for this case.")
+        return run
+    return (
+        db.query(TraceRun)
+        .options(lazyload("*"))
+        .filter(TraceRun.case_id == case_id, TraceRun.status == TraceStatus.COMPLETED)
+        .order_by(TraceRun.started_at.desc())
+        .first()
+    )
+
+
+class _AccInfo:
+    __slots__ = ("pseudo_id", "bank_code", "bank_name", "account_type")
+
+    def __init__(self, pseudo_id, bank_code, bank_name, account_type):
+        self.pseudo_id, self.bank_code, self.bank_name = pseudo_id, bank_code, bank_name
+        self.account_type = account_type
+
+
+def _account_info(db: Session, account_ids) -> Dict[UUID, _AccInfo]:
+    """Pseudo id, bank and type per account in one column query (no relationship cascades)."""
+    ids = {i for i in account_ids if i is not None}
+    if not ids:
+        return {}
+    rows = (
+        db.query(Account.id, Account.pseudo_id, Bank.code, Bank.name, Account.account_type)
+        .outerjoin(Bank, Bank.id == Account.bank_id)
+        .filter(Account.id.in_(ids))
+        .all()
+    )
+    return {r[0]: _AccInfo(r[1], r[2], r[3], r[4]) for r in rows}
 
 
 def _to_case_response(case: Case) -> CaseResponse:
@@ -145,11 +191,11 @@ def run_case_trace(
     db: Session = Depends(get_db),
 ):
     """Execute a temporal trace on the case origin, broadcasting WS progress events."""
-    case = db.query(Case).filter(Case.id == case_id).first()
+    case = db.query(Case).options(lazyload("*")).filter(Case.id == case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="Case not found.")
 
-    origin = db.query(Origin).filter(Origin.case_id == case.id).first()
+    origin = db.query(Origin).options(lazyload("*")).filter(Origin.case_id == case.id).first()
     if not origin:
         raise HTTPException(status_code=400, detail="Case does not have an active origin configured.")
 
@@ -207,44 +253,35 @@ def run_case_trace(
 
 
 @router.get("/{case_id}/graph", response_model=GraphResponse)
-def get_case_graph(case_id: UUID, db: Session = Depends(get_db)):
-    """Get node-link graph data for React Flow visualization."""
-    case = db.query(Case).filter(Case.id == case_id).first()
+def get_case_graph(case_id: UUID, run_id: Optional[UUID] = None, db: Session = Depends(get_db)):
+    """Node-link graph of a trace run (latest completed, or ?run_id=). Read only: it never
+    starts a trace; 404 when the case has no run yet."""
+    case = db.query(Case).options(lazyload("*")).filter(Case.id == case_id).first()
     if not case:
         raise HTTPException(status_code=404, detail="Case not found.")
 
-    latest_trace = (
-        db.query(TraceRun)
-        .filter(TraceRun.case_id == case_id)
-        .order_by(TraceRun.started_at.desc())
-        .first()
-    )
-    if not latest_trace:
-        # If no trace run yet, run one automatically using default FIFO policy
-        origin = db.query(Origin).filter(Origin.case_id == case.id).first()
-        if not origin:
-            raise HTTPException(status_code=400, detail="Case has no origin configured.")
-        latest_trace = TraceEngine.execute_trace(db, case, origin)
-
-    return TraceEngine.get_graph_data(db, latest_trace.id)
+    run = _resolve_run(db, case_id, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Case has no completed trace run yet.")
+    return TraceEngine.get_graph_data(db, run.id)
 
 
 @router.get("/{case_id}/lots", response_model=List[FundLotResponse])
-def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
-    """Get provenance fund lots for the case."""
-    origin = db.query(Origin).filter(Origin.case_id == case_id).first()
+def get_case_fund_lots(case_id: UUID, run_id: Optional[UUID] = None, db: Session = Depends(get_db)):
+    """Provenance fund lots of a trace run (latest completed, or ?run_id=)."""
+    latest_trace = _resolve_run(db, case_id, run_id)
+    origin_q = db.query(Origin).options(lazyload("*"))
+    if latest_trace is not None:
+        origin = origin_q.filter(Origin.id == latest_trace.origin_id).first()
+    else:
+        origin = origin_q.filter(Origin.case_id == case_id).first()
     if not origin:
         return []
 
-    # Lots of the latest trace run; before any run, the origin's untraced root lot.
-    latest_trace = (
-        db.query(TraceRun)
-        .filter(TraceRun.origin_id == origin.id)
-        .order_by(TraceRun.started_at.desc())
-        .first()
-    )
+    # Lots of the run; before any completed run, the origin's untraced root lot.
     lots = (
         db.query(FundLot)
+        .options(lazyload("*"))
         .filter(
             FundLot.origin_id == origin.id,
             FundLot.trace_run_id == (latest_trace.id if latest_trace else None),
@@ -252,9 +289,10 @@ def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
         .order_by(FundLot.hop_count, FundLot.created_at)
         .all()
     )
+    info = _account_info(db, (lot.current_account_id for lot in lots))
     res = []
     for lot in lots:
-        acc = lot.current_account
+        acc = info.get(lot.current_account_id)
         res.append(
             FundLotResponse(
                 id=lot.id,
@@ -263,7 +301,7 @@ def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
                 parent_lot_id=lot.parent_lot_id,
                 current_account_id=lot.current_account_id,
                 current_account_pseudo_id=acc.pseudo_id if acc else None,
-                current_account_bank=acc.bank.name if acc and acc.bank else None,
+                current_account_bank=acc.bank_name if acc else None,
                 attributed_amount=lot.attributed_amount,
                 remaining_amount=lot.remaining_amount,
                 status=lot.status,
@@ -279,26 +317,26 @@ def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/{case_id}/endpoints", response_model=List[EndpointObservationResponse])
-def get_case_endpoints(case_id: UUID, db: Session = Depends(get_db)):
+def get_case_endpoints(case_id: UUID, run_id: Optional[UUID] = None, db: Session = Depends(get_db)):
     """Get observed terminal endpoints."""
-    latest_trace = (
-        db.query(TraceRun)
-        .filter(TraceRun.case_id == case_id)
-        .order_by(TraceRun.started_at.desc())
-        .first()
-    )
+    latest_trace = _resolve_run(db, case_id, run_id)
     if not latest_trace:
         return []
 
     endpoints = (
         db.query(EndpointObservation)
+        .options(lazyload("*"))
         .filter(EndpointObservation.trace_run_id == latest_trace.id)
         .all()
     )
+    info = _account_info(db, (ep.account_id for ep in endpoints))
+    tx_ids = {ep.last_transaction_id for ep in endpoints if ep.last_transaction_id}
+    tx_refs = dict(
+        db.query(Transaction.id, Transaction.transaction_ref).filter(Transaction.id.in_(tx_ids)).all()
+    ) if tx_ids else {}
     res = []
     for ep in endpoints:
-        acc = ep.account
-        tx = ep.last_transaction
+        acc = info.get(ep.account_id)
         res.append(
             EndpointObservationResponse(
                 id=ep.id,
@@ -306,11 +344,11 @@ def get_case_endpoints(case_id: UUID, db: Session = Depends(get_db)):
                 lot_id=ep.lot_id,
                 account_id=ep.account_id,
                 account_pseudo_id=acc.pseudo_id if acc else None,
-                bank_name=acc.bank.name if acc and acc.bank else None,
+                bank_name=acc.bank_name if acc else None,
                 category=ep.category,
                 attributed_amount=ep.attributed_amount,
                 last_transaction_id=ep.last_transaction_id,
-                last_transaction_ref=tx.transaction_ref if tx else None,
+                last_transaction_ref=tx_refs.get(ep.last_transaction_id),
                 reason=ep.reason,
                 created_at=ep.created_at,
             )
@@ -319,33 +357,30 @@ def get_case_endpoints(case_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/{case_id}/assessments", response_model=List[AccountAssessmentResponse])
-def get_case_assessments(case_id: UUID, db: Session = Depends(get_db)):
+def get_case_assessments(case_id: UUID, run_id: Optional[UUID] = None, db: Session = Depends(get_db)):
     """Get account assessments with evidence scores and pattern detections."""
-    latest_trace = (
-        db.query(TraceRun)
-        .filter(TraceRun.case_id == case_id)
-        .order_by(TraceRun.started_at.desc())
-        .first()
-    )
+    latest_trace = _resolve_run(db, case_id, run_id)
     if not latest_trace:
         return []
 
     assessments = (
         db.query(AccountAssessment)
+        .options(lazyload("*"))
         .filter(AccountAssessment.trace_run_id == latest_trace.id)
         .all()
     )
+    info = _account_info(db, (a.account_id for a in assessments))
     res = []
     for a in assessments:
-        acc = a.account
+        acc = info.get(a.account_id)
         res.append(
             AccountAssessmentResponse(
                 id=a.id,
                 trace_run_id=a.trace_run_id,
                 account_id=a.account_id,
                 account_pseudo_id=acc.pseudo_id if acc else None,
-                bank_code=acc.bank.code if acc and acc.bank else None,
-                bank_name=acc.bank.name if acc and acc.bank else None,
+                bank_code=acc.bank_code if acc else None,
+                bank_name=acc.bank_name if acc else None,
                 account_type=acc.account_type.value if acc else None,
                 category=a.category,
                 confidence_score=a.confidence_score,
@@ -357,7 +392,8 @@ def get_case_assessments(case_id: UUID, db: Session = Depends(get_db)):
                 evidence=a.evidence,
                 attributed_amount=a.attributed_amount,
                 attributed_fraction=a.attributed_fraction,
-                patterns_detected=a.patterns_detected,
+                patterns_detected=indicator_codes(a.patterns_detected),
+                indicators=indicator_objects(a.patterns_detected),
                 created_at=a.created_at,
             )
         )
@@ -365,18 +401,16 @@ def get_case_assessments(case_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.get("/{case_id}/reconciliation", response_model=ReconciliationSummary)
-def get_case_reconciliation(case_id: UUID, db: Session = Depends(get_db)):
+def get_case_reconciliation(case_id: UUID, run_id: Optional[UUID] = None, db: Session = Depends(get_db)):
     """Reconcile total origin amount against observed endpoints and balances."""
-    origin = db.query(Origin).filter(Origin.case_id == case_id).first()
+    latest_trace = _resolve_run(db, case_id, run_id)
+    origin_q = db.query(Origin).options(lazyload("*"))
+    if latest_trace is not None:
+        origin = origin_q.filter(Origin.id == latest_trace.origin_id).first()
+    else:
+        origin = origin_q.filter(Origin.case_id == case_id).first()
     if not origin:
         raise HTTPException(status_code=404, detail="Case has no origin configured.")
-
-    latest_trace = (
-        db.query(TraceRun)
-        .filter(TraceRun.case_id == case_id)
-        .order_by(TraceRun.started_at.desc())
-        .first()
-    )
     policy = latest_trace.allocation_policy if latest_trace else AllocationPolicy.FIFO
 
     recon = ProvenanceEngine.reconcile_origin(

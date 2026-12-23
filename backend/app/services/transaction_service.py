@@ -8,7 +8,9 @@ from uuid import UUID, uuid4
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
+from app.models.bank import Bank
 from app.models.transaction import PaymentChannel, Transaction, TransactionStatus
+from app.services.payment_refs import payment_reference as rail_reference
 from app.services.provenance_engine import quantize_amount
 
 
@@ -40,6 +42,9 @@ class TransactionService:
             raise ValueError("Transaction amount must be strictly positive.")
 
         ref = transaction_ref or f"TX-{uuid4().hex[:10].upper()}"
+        if not payment_reference:
+            bank_code = db.query(Bank.code).filter(Bank.id == sender.bank_id).scalar()
+            payment_reference = rail_reference(channel, bank_code, timestamp, seq=uuid4().int)
 
         tx = Transaction(
             transaction_ref=ref,

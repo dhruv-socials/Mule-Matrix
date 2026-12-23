@@ -8,6 +8,15 @@ from pydantic import BaseModel, ConfigDict
 from app.models.assessment import AssessmentCategory
 
 
+class Indicator(BaseModel):
+    """An explainable red-flag indicator, e.g. MM-PASS, with the lines that triggered it."""
+
+    code: str
+    label: str
+    source: str
+    evidence: List[str] = []
+
+
 class AccountAssessmentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -28,5 +37,7 @@ class AccountAssessmentResponse(BaseModel):
     evidence: Optional[Any] = None
     attributed_amount: Decimal
     attributed_fraction: float
+    # Indicator codes (e.g. ["MM-PASS", "MM-DWELL"]); the full objects are in indicators.
     patterns_detected: Optional[List[str]] = None
+    indicators: List[Indicator] = []
     created_at: datetime

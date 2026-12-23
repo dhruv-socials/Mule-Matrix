@@ -438,6 +438,9 @@ class RunView:
         for lot in self.lots:
             if lot.lot_kind is not None and lot.lot_kind not in MOVE_KINDS:
                 continue  # leaves that hold funds in place are counted as their parent's retained
+            parent = self.by_id.get(lot.parent_lot_id) if lot.parent_lot_id else None
+            if parent is not None and parent.current_account_id == lot.current_account_id:
+                continue  # cash-out (ATM) block: money left the account, counted as forwarded
             key = (lot.hop_count + 1, lot.current_account_id)
             row = acc_rows.setdefault(key, {"received": ZERO, "forwarded": ZERO, "retained": ZERO})
             row["received"] += Decimal(lot.attributed_amount)

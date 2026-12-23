@@ -34,7 +34,7 @@ class AssessmentService:
         """Compute deterministic, explainable assessment for an account.
 
         retention_ratio is the share of the account's traced inflow that stayed in it
-        (from the trace). Without it the old assumption applies (0.10 past the first hop).
+        (from the trace). Without it, layering uses the account's own ledger retention.
         """
         # Rule 1: Special classification for merchants
         if account.account_type == AccountType.MERCHANT:
@@ -78,42 +78,43 @@ class AssessmentService:
                 "reason": "Seed account where the reported transfer originated.",
             }
 
-        # Rule 3: Behavioral pattern detection
+        # Rule 3: Behavioral pattern detection. Layering uses measured retention: the
+        # trace's figure when given, else the account's own ledger (never a constant).
         eval_result = PatternDetector.evaluate_account(
             account=account,
             all_transactions=all_transactions,
             hop_count=hop_count,
             is_cross_bank=is_cross_bank,
-            retention_ratio=(
-                retention_ratio if retention_ratio is not None else (0.10 if hop_count >= 1 else 1.0)
-            ),
+            retention_ratio=retention_ratio,
             cycle_paths=cycle_paths,
         )
         behavioral_score = eval_result["behavioral_score"]
-        patterns_detected = eval_result["detected_pattern_ids"]
+        # Stored as explainable indicator objects: {code, label, source, evidence[]}.
+        patterns_detected = eval_result["indicators"]
+        by_id = {p["pattern_id"]: p for p in eval_result["patterns"]}
 
-        # Temporal score: based on velocity and pass-through speed
-        temporal_score = 0.0
-        p1 = next((p for p in eval_result["patterns"] if p["pattern_id"] == "PATTERN_1_RAPID_PASSTHROUGH"), None)
-        if p1 and p1["detected"]:
-            temporal_score = min(1.0, p1["score"])
+        def fired(pattern_id: str) -> Optional[Dict[str, Any]]:
+            p = by_id.get(pattern_id)
+            return p if p and p["detected"] else None
+
+        # Temporal score: pass-through speed and dwell time
+        temporal_score = max(
+            (p["score"] for p in (fired("PATTERN_1_RAPID_PASSTHROUGH"), fired("PATTERN_6_SHORT_DWELL")) if p),
+            default=0.0,
+        )
+        temporal_score = min(1.0, temporal_score)
 
         # Graph score: fan-in, fan-out, layering, cycles
-        graph_components = []
-        p2 = next((p for p in eval_result["patterns"] if p["pattern_id"] == "PATTERN_2_FAN_IN"), None)
-        p3 = next((p for p in eval_result["patterns"] if p["pattern_id"] == "PATTERN_3_FAN_OUT"), None)
-        p4 = next((p for p in eval_result["patterns"] if p["pattern_id"] == "PATTERN_4_LAYERING"), None)
-        p5 = next((p for p in eval_result["patterns"] if p["pattern_id"] == "PATTERN_5_CIRCULAR_FLOW"), None)
-
-        if p2 and p2["detected"]:
-            graph_components.append(p2["score"])
-        if p3 and p3["detected"]:
-            graph_components.append(p3["score"])
-        if p4 and p4["detected"]:
-            graph_components.append(p4["score"])
-        if p5 and p5["detected"]:
-            graph_components.append(p5["score"])
-
+        graph_components = [
+            p["score"]
+            for p in (
+                fired("PATTERN_2_FAN_IN"),
+                fired("PATTERN_3_FAN_OUT"),
+                fired("PATTERN_4_LAYERING"),
+                fired("PATTERN_5_CIRCULAR_FLOW"),
+            )
+            if p
+        ]
         graph_score = max(graph_components) if graph_components else 0.0
 
         # Fund score: attributed amount exposure
@@ -145,6 +146,7 @@ class AssessmentService:
             if p["detected"]:
                 evidence_items.append({
                     "dimension": "BEHAVIORAL",
+                    "code": p["code"],
                     "pattern": p["name"],
                     "summary": p["description"],
                     "score": p["score"],

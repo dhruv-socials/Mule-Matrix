@@ -8,12 +8,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from app.database import Base, get_db, get_engine
 from app.models.account import Account
 from app.models.bank import Bank
+from app.models.fund_lot import FundLot, LotStatus
 from app.models.transaction import PaymentChannel, Transaction, TransactionStatus
+from app.schemas.provenance import TamperRequest, TamperResponse
 from app.services.audit_service import AuditService
 from app.services.provenance_engine import quantize_amount
 from app.services.seed_data import seed_database
@@ -134,3 +136,55 @@ def execute_simulated_transfer(
     })
 
     return result
+
+
+TAMPER_DELTA = Decimal("1.00")
+
+
+@router.post("/tamper", response_model=TamperResponse)
+def simulate_tamper(payload: TamperRequest, db: Session = Depends(get_db)):
+    """Demo tool only: alter one stored fund lot block to show that verification catches it.
+
+    Adds 1.00 to the lot's stored amount without re-hashing the block, the way a direct
+    database edit would. POST /api/trace-runs/{run_id}/verify then reports this lot as the
+    first broken block. Audited as TAMPER_SIMULATED. Re-run the trace (or reset the
+    simulator) to get clean blocks back.
+    """
+    lot = db.query(FundLot).options(lazyload("*")).filter(FundLot.id == payload.lot_id).first()
+    if lot is None:
+        raise HTTPException(status_code=404, detail="Fund lot not found.")
+
+    previous = quantize_amount(lot.attributed_amount)
+    tampered = quantize_amount(previous + TAMPER_DELTA)
+    lot.attributed_amount = tampered
+    if lot.status == LotStatus.ACTIVE:
+        # A leaf holds its whole amount; keep the edit internally consistent.
+        lot.remaining_amount = quantize_amount(lot.remaining_amount + TAMPER_DELTA)
+    lot_ref, run_id = lot.lot_ref, lot.trace_run_id
+    db.flush()
+
+    AuditService.log(
+        db=db,
+        actor="bank_simulator",
+        action="TAMPER_SIMULATED",
+        target_type="fund_lot",
+        target_id=str(payload.lot_id),
+        details={
+            "lot_ref": lot_ref,
+            "trace_run_id": str(run_id) if run_id else None,
+            "previous_amount": str(previous),
+            "tampered_amount": str(tampered),
+            "note": "Demo tool: stored amount changed without re-hashing the block.",
+        },
+    )
+    return TamperResponse(
+        lot_id=payload.lot_id,
+        lot_ref=lot_ref,
+        trace_run_id=run_id,
+        previous_amount=previous,
+        tampered_amount=tampered,
+        note=(
+            "Demo tool: the stored amount was changed by +1.00 without re-hashing the block. "
+            "Verification of this run now fails at this lot."
+        ),
+    )

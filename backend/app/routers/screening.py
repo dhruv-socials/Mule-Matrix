@@ -8,7 +8,7 @@ from app.database import get_db
 from app.models.account import Account, AccountType
 from app.models.transaction import Transaction, TransactionStatus
 from app.services.graph_engine import GraphEngine
-from app.services.pattern_detector import PatternDetector
+from app.services.pattern_detector import INDICATORS, PatternDetector
 
 router = APIRouter()
 
@@ -29,7 +29,10 @@ def get_screening_candidates(db: Session = Depends(get_db)):
         "PATTERN_3_FAN_OUT": 0,
         "PATTERN_4_LAYERING": 0,
         "PATTERN_5_CIRCULAR_FLOW": 0,
+        "PATTERN_6_SHORT_DWELL": 0,
+        "PATTERN_7_NEW_ACCOUNT": 0,
     }
+    indicator_counts = {code: 0 for code in INDICATORS}
 
     for acc in all_accounts:
         eval_res = PatternDetector.evaluate_account(
@@ -45,6 +48,8 @@ def get_screening_candidates(db: Session = Depends(get_db)):
             for pid in detected_ids:
                 if pid in pattern_counts:
                     pattern_counts[pid] += 1
+            for code in eval_res["indicator_codes"]:
+                indicator_counts[code] = indicator_counts.get(code, 0) + 1
 
             # Candidate incoming/outgoing transactions that can serve as seeds
             related_txs = [
@@ -71,6 +76,7 @@ def get_screening_candidates(db: Session = Depends(get_db)):
                 "current_balance": float(acc.current_balance),
                 "behavioral_score": eval_res["behavioral_score"],
                 "detected_patterns": detected_ids,
+                "indicators": eval_res["indicators"],
                 "pattern_details": eval_res["patterns"],
                 "potential_seeds": related_txs,
             })
@@ -82,5 +88,6 @@ def get_screening_candidates(db: Session = Depends(get_db)):
         "total_screened_accounts": len(all_accounts),
         "total_flagged_candidates": len(candidates),
         "pattern_breakdown": pattern_counts,
+        "indicator_breakdown": indicator_counts,
         "candidates": candidates,
     }

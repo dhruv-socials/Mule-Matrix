@@ -24,7 +24,31 @@ from app.models.ground_truth import AccountRole, GroundTruthAccount, GroundTruth
 from app.models.identity import IdentityMapping
 from app.models.origin import Origin, OriginStatus
 from app.models.transaction import PaymentChannel, Transaction, TransactionStatus
+from app.services.payment_refs import payment_reference
 from app.services.provenance_engine import ProvenanceEngine, quantize_amount
+
+# Days between account opening and the demo's base time. Mule accounts are opened days
+# before they start moving money (the MM-NEWACC red flag); legitimate accounts are old.
+ACCOUNT_AGE_DAYS = {
+    "PSEUDO-VIC-01": 2100,
+    "PSEUDO-MULE-01": 12,
+    "PSEUDO-MULE-02": 6,
+    "PSEUDO-MULE-03": 4,
+    "PSEUDO-MERCH-01": 1500,
+    "PSEUDO-EXT-01": 900,
+    "PSEUDO-LEGIT-01": 700,
+    "PSEUDO-PAYROLL-01": 2500,
+    "PSEUDO-FUND-01": 1200,
+    "PSEUDO-CYC-A": 9,
+    "PSEUDO-CYC-B": 8,
+    "PSEUDO-CYC-C": 7,
+    "PSEUDO-REV-01": 600,
+    "PSEUDO-EMP-01": 400,
+    "PSEUDO-EMP-02": 500,
+    "PSEUDO-EMP-03": 365,
+    "PSEUDO-DONOR-01": 800,
+    "PSEUDO-DONOR-02": 1000,
+}
 
 
 def seed_database(db: Session) -> Dict[str, any]:
@@ -52,7 +76,7 @@ def seed_database(db: Session) -> Dict[str, any]:
             code=b["code"],
             name=b["name"],
             is_participating=b["is_participating"],
-            created_at=base_time - timedelta(days=30),
+            created_at=base_time - timedelta(days=3650),
         )
         db.add(bank)
         banks[b["code"]] = bank
@@ -102,7 +126,7 @@ def seed_database(db: Session) -> Dict[str, any]:
             opening_balance=op_bal,
             current_balance=op_bal,
             is_active=True,
-            created_at=base_time - timedelta(days=20),
+            created_at=base_time - timedelta(days=ACCOUNT_AGE_DAYS.get(p_id, 365)),
         )
         db.add(acc)
         accounts[p_id] = acc
@@ -119,7 +143,7 @@ def seed_database(db: Session) -> Dict[str, any]:
             address="Synthetic Address 123, Mumbai, Maharashtra",
             id_type="AADHAAR",
             id_number=f"XXXX-XXXX-{r_acc[-4:]}",
-            created_at=base_time - timedelta(days=20),
+            created_at=acc.created_at,
         )
         db.add(ident)
 
@@ -137,11 +161,19 @@ def seed_database(db: Session) -> Dict[str, any]:
     # 3. Transactions
     # Helper to insert and adjust balance
     tx_list = []
-    def add_tx(ref, s_id, r_id, amt, t_offset_mins, chan=PaymentChannel.UPI, status=TransactionStatus.POSTED, desc=None, rev_of=None, is_rev=False, pay_ref=None):
+    bank_code_by_id = {bank.id: code for code, bank in banks.items()}
+
+    def add_tx(ref, s_id, r_id, amt, t_offset_mins, chan=PaymentChannel.UPI, status=TransactionStatus.POSTED, desc=None, rev_of=None, is_rev=False, terminal=None):
         sender = accounts[s_id]
         receiver = accounts[r_id]
         amt_d = quantize_amount(Decimal(str(amt)))
         t_time = base_time + timedelta(minutes=t_offset_mins)
+        # Synthetic rail reference: 12-digit RRN (UPI/IMPS), 16-char NEFT UTR,
+        # 22-char RTGS UTR, or terminal id plus RRN for ATM and POS.
+        pay_ref = payment_reference(
+            chan, bank_code_by_id[sender.bank_id], t_time,
+            seq=104729 + 7919 * len(tx_list), terminal=terminal,
+        )
 
         tx = Transaction(
             transaction_ref=ref,
@@ -154,7 +186,7 @@ def seed_database(db: Session) -> Dict[str, any]:
             timestamp=t_time,
             status=status,
             channel=chan,
-            payment_reference=pay_ref or f"UPI-{ref}",
+            payment_reference=pay_ref,
             description=desc,
             reversal_of_id=rev_of.id if rev_of else None,
             is_reversal=is_rev,
@@ -180,7 +212,6 @@ def seed_database(db: Session) -> Dict[str, any]:
         t_offset_mins=0,
         chan=PaymentChannel.UPI,
         desc="Victim transfer reported under cyber complaint (Seed Origin)",
-        pay_ref="UPI/CR/20261104/001",
     )
 
     # T01-A: Primary mule splits ₹45,000 to Layering Mule PSEUDO-MULE-02 (after 2 minutes)
@@ -203,7 +234,7 @@ def seed_database(db: Session) -> Dict[str, any]:
         t_offset_mins=3,
         chan=PaymentChannel.MERCHANT_POS,
         desc="Electronics / luxury goods POS payment at QuickMart Retail",
-        pay_ref="POS-TERM-MUM-88",
+        terminal="EAST0088",
     )
 
     # T01-C: Primary mule sends ₹20,000 to Non-participating External Bank (after 4 minutes)
@@ -237,8 +268,8 @@ def seed_database(db: Session) -> Dict[str, any]:
         amt=40000.00,
         t_offset_mins=15,
         chan=PaymentChannel.ATM,
-        desc="ATM Cash Withdrawal at Terminal ATM-MUM-401",
-        pay_ref="ATM-TXN-90214",
+        desc="ATM cash withdrawal at terminal DELT4012, Andheri East, Mumbai",
+        terminal="DELT4012",
     )
 
     # --- EDGE CASE: Circular Flow Cycle (T09) ---

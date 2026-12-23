@@ -14,8 +14,10 @@ from app.routers import (
     banks,
     cases,
     identity,
+    reports,
     screening,
     simulator,
+    trace_runs,
     transactions,
 )
 from app.routers.ws_router import ws_router
@@ -71,6 +73,8 @@ app.include_router(banks.router, prefix="/api/banks", tags=["Banks"])
 app.include_router(accounts.router, prefix="/api/accounts", tags=["Accounts"])
 app.include_router(transactions.router, prefix="/api/transactions", tags=["Transactions"])
 app.include_router(cases.router, prefix="/api/cases", tags=["Cases"])
+app.include_router(trace_runs.router, prefix="/api", tags=["Provenance"])
+app.include_router(reports.router, prefix="/api", tags=["Reports"])
 app.include_router(simulator.router, prefix="/api/simulator", tags=["Simulator"])
 app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
 app.include_router(identity.router, prefix="/api/identity", tags=["Identity"])

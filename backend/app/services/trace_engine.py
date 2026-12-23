@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, lazyload
 
 from app.models.account import Account
 from app.models.assessment import AccountAssessment
+from app.models.bank import Bank
 from app.models.case import Case, CaseStatus
 from app.models.endpoint import EndpointObservation
 from app.models.fund_lot import FundLot, LotStatus
@@ -368,42 +369,66 @@ class TraceEngine:
         db: Session,
         trace_run_id: UUID,
     ) -> Dict[str, Any]:
-        """Produce frontend-ready nodes and edges for React Flow visualization."""
-        trace_run = db.query(TraceRun).filter(TraceRun.id == trace_run_id).first()
+        """Produce frontend-ready nodes and edges for React Flow visualization.
+
+        Loads the run's rows with lazyload("*") and joins them in memory, so the selectin
+        relationships on Account, FundLot and TraceRun never cascade.
+        """
+        trace_run = db.query(TraceRun).options(lazyload("*")).filter(TraceRun.id == trace_run_id).first()
         if not trace_run:
             raise ValueError("Trace run not found.")
 
-        assessments = db.query(AccountAssessment).filter(AccountAssessment.trace_run_id == trace_run_id).all()
-        endpoints = db.query(EndpointObservation).filter(EndpointObservation.trace_run_id == trace_run_id).all()
-        lots = db.query(FundLot).filter(FundLot.trace_run_id == trace_run_id).all()
+        assessments = (
+            db.query(AccountAssessment).options(lazyload("*"))
+            .filter(AccountAssessment.trace_run_id == trace_run_id).all()
+        )
+        endpoints = (
+            db.query(EndpointObservation).options(lazyload("*"))
+            .filter(EndpointObservation.trace_run_id == trace_run_id).all()
+        )
+        lots = db.query(FundLot).options(lazyload("*")).filter(FundLot.trace_run_id == trace_run_id).all()
+        origin = db.query(Origin).options(lazyload("*")).filter(Origin.id == trace_run.origin_id).first()
+
+        tx_ids = {lot.source_transaction_id for lot in lots if lot.source_transaction_id}
+        if origin is not None:
+            tx_ids.add(origin.seed_transaction_id)
+        txs = {
+            tx.id: tx
+            for tx in db.query(Transaction).options(lazyload("*")).filter(Transaction.id.in_(tx_ids)).all()
+        } if tx_ids else {}
+        account_ids = {a.account_id for a in assessments}
+        accounts = {
+            acc.id: acc
+            for acc in db.query(Account).options(lazyload("*")).filter(Account.id.in_(account_ids)).all()
+        } if account_ids else {}
+        bank_ids = {acc.bank_id for acc in accounts.values()}
+        banks = {b.id: b for b in db.query(Bank).options(lazyload("*")).filter(Bank.id.in_(bank_ids)).all()} if bank_ids else {}
 
         endpoint_map = {ep.account_id: ep for ep in endpoints}
-        assessment_map = {a.account_id: a for a in assessments}
 
-        # Find seed tx
-        origin = trace_run.origin
-        seed_tx = origin.seed_transaction if origin else None
+        seed_tx = txs.get(origin.seed_transaction_id) if origin else None
         seed_sender_id = seed_tx.sender_account_id if seed_tx else None
 
         nodes = []
         for a in assessments:
-            acc = a.account
+            acc = accounts.get(a.account_id)
+            if acc is None:
+                continue
+            bank = banks.get(acc.bank_id)
             ep = endpoint_map.get(acc.id)
-            is_seed = (acc.id == seed_sender_id)
-
             nodes.append({
                 "id": str(acc.id),
                 "label": acc.pseudo_id,
                 "pseudo_id": acc.pseudo_id,
                 "account_id": str(acc.id),
-                "bank_code": acc.bank.code if acc.bank else "UNKNOWN",
-                "bank_name": acc.bank.name if acc.bank else "Unknown Bank",
+                "bank_code": bank.code if bank else "UNKNOWN",
+                "bank_name": bank.name if bank else "Unknown Bank",
                 "account_type": acc.account_type.value,
                 "current_balance": acc.current_balance,
                 "assessment_category": a.category,
                 "confidence_score": a.confidence_score,
                 "attributed_amount": a.attributed_amount,
-                "is_seed": is_seed,
+                "is_seed": acc.id == seed_sender_id,
                 "is_endpoint": ep is not None,
                 "endpoint_type": ep.category.value if ep else None,
             })
@@ -431,10 +456,11 @@ class TraceEngine:
             })
             edge_seen.add(edge_id)
 
+        lots_by_id = {lot.id: lot for lot in lots}
         for lot in lots:
             if lot.source_transaction_id and lot.parent_lot_id:
-                parent_lot = lot.parent_lot
-                tx = lot.source_transaction
+                parent_lot = lots_by_id.get(lot.parent_lot_id)
+                tx = txs.get(lot.source_transaction_id)
                 if tx and parent_lot:
                     edge_id = f"edge-{tx.id}-{lot.id}"
                     if edge_id not in edge_seen:

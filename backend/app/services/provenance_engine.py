@@ -11,14 +11,14 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from uuid import UUID, uuid4
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from app.models.account import Account
 from app.models.endpoint import EndpointCategory, EndpointObservation
 from app.models.fund_lot import FundLot, LotStatus
 from app.models.lineage_event import LineageEvent, LineageEventType
 from app.models.origin import Origin, OriginStatus
-from app.models.trace_run import AllocationPolicy, TraceRun
+from app.models.trace_run import AllocationPolicy, TraceRun, TraceStatus
 from app.models.transaction import Transaction, TransactionStatus
 from app.services import lot_chain
 
@@ -287,13 +287,15 @@ class ProvenanceEngine:
                       + Sum(Retained Balances)
                       + Sum(Reversals)
 
-        Defaults to the origin's latest trace run. With no run yet, the untraced root
+        Defaults to the origin's latest COMPLETED trace run (a failed run keeps no lots).
+        With no completed run yet, the untraced root
         lot holds the whole amount as unresolved.
         """
         if trace_run_id is None:
             latest = (
                 db.query(TraceRun)
-                .filter(TraceRun.origin_id == origin.id)
+                .options(lazyload("*"))
+                .filter(TraceRun.origin_id == origin.id, TraceRun.status == TraceStatus.COMPLETED)
                 .order_by(TraceRun.started_at.desc())
                 .first()
             )
@@ -301,6 +303,7 @@ class ProvenanceEngine:
 
         endpoints = (
             db.query(EndpointObservation)
+            .options(lazyload("*"))
             .filter(EndpointObservation.trace_run_id == trace_run_id)
             .all()
             if trace_run_id
@@ -336,6 +339,7 @@ class ProvenanceEngine:
 
         all_lots = (
             db.query(FundLot)
+            .options(lazyload("*"))
             .filter(FundLot.origin_id == origin.id, FundLot.trace_run_id == trace_run_id)
             .all()
         )
