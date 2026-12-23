@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Network, Play, RotateCw } from 'lucide-react';
 import type { PageProps } from '../app/routes';
 import { api, errorMessage, isNotFound } from '../api/client';
-import type { GraphResponse } from '../types';
+import type { AccountAssessment, GraphResponse } from '../types';
 import {
   Badge,
   Button,
@@ -51,6 +51,19 @@ export const FlowGraphPage: React.FC<PageProps> = ({
   const [identityFor, setIdentityFor] = useState<string | null>(null);
   const [showFeed, setShowFeed] = useState(false);
   const [feed, setFeed] = useState<WsEvent[]>([]);
+
+  const [assessments, setAssessments] = useState<AccountAssessment[]>([]);
+  useEffect(() => {
+    if (!caseId || !shownId) return;
+    let alive = true;
+    api
+      .getCaseAssessments(caseId, shownId)
+      .then((rows) => alive && setAssessments(rows))
+      .catch(() => alive && setAssessments([]));
+    return () => {
+      alive = false;
+    };
+  }, [caseId, shownId, dataVersion]);
 
   // ------------------------------------------------------------ graph of the shown run
   useEffect(() => {
@@ -285,6 +298,7 @@ export const FlowGraphPage: React.FC<PageProps> = ({
             role={role}
             onClose={() => setSelection(null)}
             onRequestIdentity={(pid) => setIdentityFor(pid)}
+            assessment={selectedNode ? assessments.find((a) => a.account_id === selectedNode.id || a.account_pseudo_id === selectedNode.pseudo_id) ?? null : null}
           />
         )}
       </div>

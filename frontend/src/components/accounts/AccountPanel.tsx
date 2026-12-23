@@ -8,6 +8,7 @@ import {
   KeyValueList,
   Money,
   RiskBadge,
+  WhyThisScore,
   categoryLabel,
   fractionPct,
   indicatorList,
@@ -80,7 +81,7 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({ assessment: a, role,
   const score = toScore(a.confidence_score);
   const indicators = indicatorList(a.indicators && a.indicators.length ? a.indicators : a.patterns_detected);
   // Indicator codes already explain the behavioural notes; keep the others
-  const notes = evidenceNotes(a.evidence).filter((n) => !n.code);
+  const notes = evidenceNotes(a.evidence).filter((n) => !n.code && n.dimension !== 'RULE_BREAKDOWN');
   const pseudo = a.account_pseudo_id ?? 'Unknown account';
 
   return (
@@ -103,7 +104,7 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({ assessment: a, role,
 
       <div className="flex-1 space-y-5 overflow-y-auto px-4 py-4">
         <div className="flex flex-wrap items-center gap-2">
-          <RiskBadge score={score} />
+          <RiskBadge score={score} pointsBand={a.band} />
           <Badge tone="outline">{categoryLabel(a.category)}</Badge>
         </div>
 
@@ -113,6 +114,8 @@ export const AccountPanel: React.FC<AccountPanelProps> = ({ assessment: a, role,
             { label: 'Share of origin', value: <span className="num">{fractionPct(a.attributed_fraction, 1)}</span> },
           ]}
         />
+
+        <WhyThisScore breakdown={a.breakdown} riskPoints={a.risk_points} band={a.band} rulesVersion={a.rules_version} />
 
         <section aria-labelledby="scorecard-title">
           <h3 id="scorecard-title" className="text-body font-medium text-ink">

@@ -1,6 +1,6 @@
 import React from 'react';
 import { KeyRound, X } from 'lucide-react';
-import type { GraphEdgeData, GraphNodeData, UserRole } from '../../types';
+import type { AccountAssessment, GraphEdgeData, GraphNodeData, UserRole } from '../../types';
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
   KeyValueList,
   Money,
   RiskBadge,
+  WhyThisScore,
   categoryLabel,
   channelLabel,
   endpointLabel,
@@ -18,6 +19,8 @@ import {
 } from '../ui';
 
 interface NodeDetailsPanelProps {
+  /** Assessment of the selected account, when loaded, for the score explanation */
+  assessment?: AccountAssessment | null;
   node: (GraphNodeData & { hop?: number }) | null;
   edge: GraphEdgeData | null;
   /** Pseudonym lookup for edge endpoints */
@@ -28,7 +31,7 @@ interface NodeDetailsPanelProps {
 }
 
 /** Details of the selected account or transfer. Sits beside the canvas (below it on narrow screens). */
-export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, edge, pseudoOf, role, onClose, onRequestIdentity }) => {
+export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, edge, assessment, pseudoOf, role, onClose, onRequestIdentity }) => {
   if (!node && !edge) return null;
   const title = node ? 'Account' : 'Transfer';
 
@@ -56,7 +59,7 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, edge, 
               ) : (
                 <>
                   <Badge tone="outline">{categoryLabel(node.assessment_category)}</Badge>
-                  <RiskBadge score={toScore(node.confidence_score)} />
+                  <RiskBadge score={toScore(node.confidence_score)} pointsBand={assessment?.band} />
                 </>
               )}
               {node.is_endpoint && node.endpoint_type && <CategoryTag category={node.endpoint_type} />}
@@ -78,6 +81,15 @@ export const NodeDetailsPanel: React.FC<NodeDetailsPanelProps> = ({ node, edge, 
                 ...(node.hop !== undefined ? [{ label: 'Hop from seed', value: <span className="num">{node.hop}</span> }] : []),
               ]}
             />
+
+            {assessment && !node.is_seed && (
+              <WhyThisScore
+                breakdown={assessment.breakdown}
+                riskPoints={assessment.risk_points}
+                band={assessment.band}
+                rulesVersion={assessment.rules_version}
+              />
+            )}
 
             {node.is_endpoint && node.endpoint_type && (
               <p className="text-dense text-ink-secondary">

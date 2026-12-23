@@ -4,11 +4,12 @@
  * Absorbs the case card and stat strip of the old Overview page.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, FileText, GitFork, Network, Play, Users } from 'lucide-react';
+import { ArrowRight, Check, FileText, GitFork, Network, Play, Users } from 'lucide-react';
 import type { PageProps } from '../app/routes';
 import { api, errorMessage } from '../api/client';
-import type { ExposureResponse, HoldRecommendation, IdentityRequest, TraceRunDetail, TraceRunSummary } from '../types';
+import type { StrDueStatus, ExposureResponse, HoldRecommendation, IdentityRequest, TraceRunDetail, TraceRunSummary } from '../types';
 import {
+  Badge,
   Button,
   EmptyState,
   Hash,
@@ -20,6 +21,7 @@ import {
   Panel,
   Skeleton,
   StatStrip,
+  formatDate,
   formatDateTime,
   inr,
   policyLabel,
@@ -235,7 +237,8 @@ export const CaseSummaryPage: React.FC<PageProps> = (props) => {
   const detail = data?.detail;
   const failed = detail?.status === 'FAILED';
   const recon = detail?.reconciliation;
-  const offRamps = recon ? sumMoney([recon.total_endpoints]) - sumMoney([recon.total_retained]) : 0;
+  // Integer paise, never float rupees
+  const offRamps = recon ? (Math.round(toNumber(recon.total_endpoints) * 100) - Math.round(toNumber(recon.total_retained) * 100)) / 100 : 0;
   const freezable = data ? sumMoney(data.holds.map((h) => h.amount_to_hold)) : 0;
   const pending = requests?.filter((r) => r.status === 'PENDING').length ?? 0;
   const approved = requests?.filter((r) => r.status === 'APPROVED').length ?? 0;
@@ -377,6 +380,20 @@ export const CaseSummaryPage: React.FC<PageProps> = (props) => {
                     label: 'Attributed',
                     value: <Money value={detail.total_attributed} />,
                   },
+                  ...(recon && recon.check_ok != null
+                    ? [
+                        {
+                          label: 'Reconciliation',
+                          value: recon.check_ok ? (
+                            <span className="text-ink">Checked, the buckets add up to the seed amount</span>
+                          ) : (
+                            <span className="text-danger">
+                              Does not add up, difference <Money value={recon.difference} />. Review before reporting.
+                            </span>
+                          ),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             ) : (
@@ -388,6 +405,30 @@ export const CaseSummaryPage: React.FC<PageProps> = (props) => {
               </p>
             )}
           </Panel>
+
+          {activeCase?.str_status && (
+            <Panel title="STR decision">
+              <KeyValueList
+                labelWidth="38%"
+                items={[
+                  { label: 'Decision', value: STR_DECISION_LABEL[activeCase.str_status.decision] ?? activeCase.str_status.decision },
+                  {
+                    label: 'Due',
+                    value: (
+                      <StrDueChip
+                        status={activeCase.str_status.due_status}
+                        due={activeCase.str_status.str_due_at}
+                        decision={activeCase.str_status.decision}
+                      />
+                    ),
+                  },
+                ]}
+              />
+              <p className="mt-3 text-meta text-ink-muted">
+                Set or change the decision on the Report view. The due date is 7 working days after suspicion was formed.
+              </p>
+            </Panel>
+          )}
 
           <Panel title="Next steps">
             <ul className="space-y-1">
@@ -417,6 +458,24 @@ export const CaseSummaryPage: React.FC<PageProps> = (props) => {
         </div>
       </div>
     </div>
+  );
+};
+
+const STR_DECISION_LABEL: Record<string, string> = {
+  PENDING: 'Not decided yet',
+  FILE: 'File an STR',
+  NOT_FILE: 'Do not file',
+};
+
+const StrDueChip: React.FC<{ status?: StrDueStatus | null; due?: string | null; decision?: string }> = ({ status, due, decision }) => {
+  if (!status) return <span className="text-ink-muted">{decision === 'NOT_FILE' ? 'Not required' : 'No due date yet'}</span>;
+  const tone = status === 'overdue' ? 'danger' : status === 'due_soon' ? 'warning' : status === 'filed' ? 'outline' : 'neutral';
+  const text = { on_track: 'On track', due_soon: 'Due soon', overdue: 'Overdue', filed: 'Filed' }[status];
+  return (
+    <Badge tone={tone} size="sm" icon={status === 'filed' ? Check : undefined}>
+      {text}
+      {due ? `, ${formatDate(due)}` : ''}
+    </Badge>
   );
 };
 

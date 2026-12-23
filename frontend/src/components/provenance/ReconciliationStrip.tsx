@@ -5,7 +5,7 @@
 import React from 'react';
 import { CircleCheck, CircleX } from 'lucide-react';
 import type { EndpointCategory, ReconciliationSummary } from '../../types';
-import { categoryMeta, CATEGORY_ORDER, cn, GROUP_ORDER, inr, pct, Skeleton, toNumber } from '../ui';
+import { categoryMeta, CATEGORY_ORDER, cn, GROUP_ORDER, inr, Money, pct, Skeleton, toNumber } from '../ui';
 
 export interface ReconciliationStripProps {
   recon: ReconciliationSummary | null;
@@ -24,6 +24,19 @@ export const ReconciliationStrip: React.FC<ReconciliationStripProps> = ({ recon,
     );
   }
 
+  const verdictOk = recon.check_ok != null ? recon.check_ok : recon.is_balanced;
+  const bk = recon.buckets;
+  const bucketList: [string, string][] = bk
+    ? [
+        ['Residual', bk.residual],
+        ['Cashed out', bk.cashed_out],
+        ['Merchant', bk.merchant],
+        ['Crypto or VASP', bk.crypto],
+        ['External bank', bk.external_bank],
+        ['Dissipated', bk.dissipated],
+        ['Unattributed', bk.unattributed],
+      ]
+    : [];
   const origin = toNumber(recon.origin_amount);
   const byCat = new Map<EndpointCategory, number>();
   for (const d of recon.details ?? []) {
@@ -68,19 +81,31 @@ export const ReconciliationStrip: React.FC<ReconciliationStripProps> = ({ recon,
           </div>
         </div>
         <div className="shrink-0 text-body">
-          {recon.is_balanced ? (
+          {verdictOk ? (
             <span className="inline-flex items-center gap-1.5 text-ink">
               <CircleCheck className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              Balanced to the rupee
+              {recon.check_ok != null ? 'Reconciles to the rupee' : 'Balanced to the rupee'}
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-danger">
               <CircleX className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-              Discrepancy <span className="num">{inr(recon.discrepancy)}</span>
+              Off by <Money value={recon.check_ok != null ? recon.difference : recon.discrepancy} />
             </span>
           )}
         </div>
       </div>
+      {bucketList.length > 0 && (
+        <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-dense" aria-label="Where the seed amount went">
+          {bucketList.map(([label, v]) => (
+            <div key={label} className="flex items-baseline gap-1.5">
+              <dt className="text-ink-secondary">{label}</dt>
+              <dd className="num text-ink">
+                <Money value={v} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {segments.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-x-1 gap-y-1" aria-label="Filter leaves by off-ramp">
           {segments.map((s) => {

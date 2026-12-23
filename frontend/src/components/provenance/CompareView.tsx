@@ -5,7 +5,7 @@
 import React, { useState } from 'react';
 import { GitCompareArrows } from 'lucide-react';
 import { api, errorMessage } from '../../api/client';
-import type { EndpointCategory, TraceCompareResponse, TraceRunSummary } from '../../types';
+import type { CompareRow, EndpointCategory, TraceCompareResponse, TraceRunSummary } from '../../types';
 import {
   Button,
   CategoryTag,
@@ -14,6 +14,7 @@ import {
   Hash,
   InlineMessage,
   inr,
+  Money,
   policyLabel,
   policyShort,
   Table,
@@ -24,6 +25,36 @@ import {
   toNumber,
   useToast,
 } from '../ui';
+
+/** Fallback when the server sends no rows: min, max and spread from integer paise, strings kept for display. */
+function deriveRows(result: TraceCompareResponse): CompareRow[] {
+  const cats = new Set<string>(result.categories);
+  const paise = (v: string | undefined) => Math.round(toNumber(v) * 100);
+  const fmt = (p: number) => (p / 100).toFixed(2);
+  return [...cats].map((cat) => {
+    const amounts: Record<string, string> = {};
+    result.runs.forEach((r) => {
+      amounts[r.policy] = r.by_category.find((c) => c.category === cat)?.amount ?? '0.00';
+    });
+    const entries = Object.entries(amounts);
+    let min = entries[0];
+    let max = entries[0];
+    entries.forEach((e) => {
+      if (paise(e[1]) < paise(min[1])) min = e;
+      if (paise(e[1]) > paise(max[1])) max = e;
+    });
+    const spread = paise(max[1]) - paise(min[1]);
+    return {
+      category: cat as EndpointCategory,
+      amounts,
+      min: min[1],
+      max: max[1],
+      spread: fmt(spread),
+      conservative_policy: min[0],
+      sensitivity: paise(max[1]) ? (spread / paise(max[1])).toFixed(4) : '0.0000',
+    };
+  });
+}
 
 export interface CompareViewProps {
   caseId: string;
@@ -102,11 +133,17 @@ export const CompareView: React.FC<CompareViewProps> = ({ caseId, baseRun, onOpe
     );
   }
 
-  const categories = [...result.categories].sort(
-    (a, b) => CATEGORY_ORDER.indexOf(a as EndpointCategory) - CATEGORY_ORDER.indexOf(b as EndpointCategory)
-  );
-  const amountOf = (runIdx: number, cat: string) =>
-    toNumber(result.runs[runIdx].by_category.find((c) => c.category === cat)?.amount);
+  const policies = result.runs.map((r) => r.policy as string);
+  const allRows: CompareRow[] = result.rows ?? deriveRows(result);
+  const HIDDEN = new Set(['RETAINED_BALANCE', 'NO_FURTHER_RECORD']);
+  const rows = allRows
+    .filter((r) => !HIDDEN.has(r.category))
+    .sort(
+      (a, b) =>
+        toNumber(b.spread) - toNumber(a.spread) ||
+        CATEGORY_ORDER.indexOf(a.category as EndpointCategory) - CATEGORY_ORDER.indexOf(b.category as EndpointCategory)
+    );
+  const hasBounds = result.floor != null && result.ceiling != null;
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-auto pb-4">
@@ -116,11 +153,23 @@ export const CompareView: React.FC<CompareViewProps> = ({ caseId, baseRun, onOpe
           {error}
         </InlineMessage>
       )}
+      {hasBounds && (
+        <div className="rounded-card border border-line bg-surface px-4 py-3">
+          <p className="text-body text-ink">
+            Defensible floor <Money value={result.floor} className="font-medium" /> - ceiling{' '}
+            <Money value={result.ceiling} className="font-medium" />
+          </p>
+          <p className="mt-1 max-w-[720px] text-dense text-ink-secondary">
+            Agencies lead with the most conservative figure, the lowest amount any policy attributes to each off-ramp. Quote the
+            floor first and give the ceiling as the upper bound.
+          </p>
+        </div>
+      )}
       <TableContainer label="Attributed amount by policy and off-ramp">
         <Table compact>
           <caption className="sr-only">
-            Amount attributed to each off-ramp under each allocation policy. The spread column is the largest minus the smallest
-            amount across policies.
+            Amount attributed to each off-ramp under each allocation policy, with the minimum, maximum and spread. Rows with the
+            largest spread come first. The lowest amount in each row is bold.
           </caption>
           <thead>
             <tr>
@@ -130,26 +179,39 @@ export const CompareView: React.FC<CompareViewProps> = ({ caseId, baseRun, onOpe
                   <span title={policyLabel(r.policy)}>{policyShort(r.policy)}</span>
                 </Th>
               ))}
+              <Th numeric>Min</Th>
+              <Th numeric>Max</Th>
               <Th numeric>Spread</Th>
+              <Th>Conservative</Th>
             </tr>
           </thead>
           <tbody>
-            {categories.map((cat) => {
-              const vals = result.runs.map((_, i) => amountOf(i, cat));
-              const spread = Math.max(...vals) - Math.min(...vals);
+            {rows.map((row) => {
+              const spreadPositive = toNumber(row.spread) > 0;
               return (
-                <Tr key={cat}>
+                <Tr key={row.category}>
                   <Td>
-                    <CategoryTag category={cat} size="sm" />
+                    <CategoryTag category={row.category} size="sm" />
                   </Td>
-                  {vals.map((v, i) => (
-                    <Td key={result.runs[i].run_id} numeric>
-                      {v === 0 ? <span className="text-ink-muted">{inr(0)}</span> : inr(v)}
-                    </Td>
-                  ))}
-                  <Td numeric className={spread > 0 ? 'font-medium' : 'text-ink-muted'}>
-                    {inr(spread)}
+                  {policies.map((p) => {
+                    const v = row.amounts[p];
+                    const isMin = p === row.conservative_policy;
+                    return (
+                      <Td key={p} numeric className={isMin ? 'font-semibold text-ink' : undefined}>
+                        {v == null ? <span className="text-ink-muted">–</span> : <Money value={v} />}
+                      </Td>
+                    );
+                  })}
+                  <Td numeric className="font-semibold">
+                    <Money value={row.min} />
                   </Td>
+                  <Td numeric>
+                    <Money value={row.max} />
+                  </Td>
+                  <Td numeric className={spreadPositive ? 'font-medium' : 'text-ink-muted'}>
+                    <Money value={row.spread} />
+                  </Td>
+                  <Td className="whitespace-nowrap">{policyShort(row.conservative_policy)}</Td>
                 </Tr>
               );
             })}
@@ -164,7 +226,7 @@ export const CompareView: React.FC<CompareViewProps> = ({ caseId, baseRun, onOpe
                   {inr(r.total)}
                 </Td>
               ))}
-              <Td />
+              <Td colSpan={4} />
             </tr>
             <tr>
               <th scope="row" className="td text-left font-normal text-ink-secondary">
@@ -180,7 +242,7 @@ export const CompareView: React.FC<CompareViewProps> = ({ caseId, baseRun, onOpe
                   </div>
                 </Td>
               ))}
-              <Td />
+              <Td colSpan={4} />
             </tr>
           </tfoot>
         </Table>

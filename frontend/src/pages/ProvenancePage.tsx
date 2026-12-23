@@ -4,9 +4,9 @@
  * selected trail (?run=…&leaf=…).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { GitCompareArrows, GitFork, ListTree, Plus, Table2, Waypoints } from 'lucide-react';
+import { Download, GitCompareArrows, GitFork, ListTree, Plus, Table2, Waypoints } from 'lucide-react';
 import type { PageProps } from '../app/routes';
-import { api, errorMessage, isConflict, isNotFound } from '../api/client';
+import { api, errorMessage, isConflict, isNotFound, saveDownload } from '../api/client';
 import type { BlockBase, EndpointCategory, TraceRunDetail, TraceRunSummary, TrailResponse, TreeResponse, VerifyResponse } from '../types';
 import {
   Button,
@@ -273,6 +273,19 @@ export const ProvenancePage: React.FC<PageProps> = ({
     onSelectRun(id);
   };
 
+  const [scheduling, setScheduling] = useState(false);
+  const downloadSchedule = async () => {
+    if (!effectiveRunId) return;
+    setScheduling(true);
+    try {
+      saveDownload(await api.downloadTraceSchedule(effectiveRunId, 'csv'));
+    } catch (e) {
+      toast.error('Could not download the schedule', errorMessage(e));
+    } finally {
+      setScheduling(false);
+    }
+  };
+
   // ---------------------------------------------------------------- render
   const header = (
     <PageHeader
@@ -476,6 +489,9 @@ export const ProvenancePage: React.FC<PageProps> = ({
             )}
           </div>
         )}
+        <Button size="sm" icon={Download} onClick={downloadSchedule} loading={scheduling} disabled={!effectiveRunId || scheduling}>
+          Tracing schedule (CSV)
+        </Button>
         <SegmentedControl<ViewKey>
           className="ml-auto"
           label="View"
@@ -517,6 +533,7 @@ export const ProvenancePage: React.FC<PageProps> = ({
         {showPanel && (
           <TrailPanel
             className={panelClass}
+            runId={effectiveRunId}
             leaf={validLeaf}
             blocks={panelBlocks}
             trail={trail}

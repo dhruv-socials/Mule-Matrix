@@ -51,6 +51,8 @@ interface DetectedTypology {
   score: number;
   evidence: string[];
   source: string;
+  /** Rule points from the explainable score, when the API sends them */
+  points?: number;
 }
 
 function detectedTypologies(c: ScreeningCandidate): DetectedTypology[] {
@@ -70,6 +72,7 @@ function detectedTypologies(c: ScreeningCandidate): DetectedTypology[] {
       score: toScore(p.score ?? 0),
       evidence: ind?.evidence ?? [],
       source: ind?.source ?? '',
+      points: ind?.points,
     };
   });
   // Codes without a pattern detail (older responses)
@@ -87,6 +90,7 @@ function detectedTypologies(c: ScreeningCandidate): DetectedTypology[] {
       score: 0,
       evidence: ind?.evidence ?? [],
       source: ind?.source ?? '',
+      points: ind?.points,
     });
   }
   return rows.sort((a, b) => b.score - a.score);
@@ -372,6 +376,21 @@ const AlertDetail: React.FC<{ candidate: ScreeningCandidate; busy: boolean; onIn
           { label: 'Typologies', value: <span className="num">{rows.length}</span> },
         ]}
       />
+
+      <details className="mt-4 rounded-control border border-line px-3 py-2">
+        <summary className="cursor-pointer text-dense font-medium text-ink">Why flagged</summary>
+        <ul className="mt-2 divide-y divide-line text-dense">
+          {rows.map((t) => (
+            <li key={t.code} className="flex items-baseline justify-between gap-2 py-1.5">
+              <span className="min-w-0 text-ink">
+                {t.label} <span className="font-mono text-meta text-ink-muted">{t.code}</span>
+              </span>
+              <span className="num shrink-0 text-ink-secondary">{t.points != null ? `+${t.points}` : 'no points'}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1 text-meta text-ink-muted">Indicators are grounds for suspicion, not proof.</p>
+      </details>
 
       <ol className="mt-5 space-y-5 border-t border-line pt-5">
         {rows.map((t) => (

@@ -57,10 +57,22 @@ export const TYPOLOGIES: Record<string, TypologyCopy> = {
     meaning: 'Heavy activity soon after the account was opened.',
     lookalike: 'A newly opened salary or business account with its expected first rush of payments.',
   },
+  'MM-STRUCT': {
+    code: 'MM-STRUCT',
+    label: 'Structuring near reporting thresholds',
+    meaning: 'Repeated amounts just below a reporting threshold, as if split to avoid it.',
+    lookalike: 'A regular fixed payment such as rent or an instalment that happens to sit near the limit.',
+  },
+  'MM-ROUND': {
+    code: 'MM-ROUND',
+    label: 'Round-amount transfers',
+    meaning: 'Most transfers are exact round figures such as 10,000 or 50,000.',
+    lookalike: 'Rent, salary advances or family transfers, which are often round by habit.',
+  },
 };
 
 /** Fixed order for filters and lists. */
-export const TYPOLOGY_ORDER = ['MM-PASS', 'MM-FANIN', 'MM-FANOUT', 'MM-LAYER', 'MM-CYCLE', 'MM-DWELL', 'MM-NEWACC'];
+export const TYPOLOGY_ORDER = ['MM-PASS', 'MM-FANIN', 'MM-FANOUT', 'MM-LAYER', 'MM-CYCLE', 'MM-DWELL', 'MM-NEWACC', 'MM-STRUCT', 'MM-ROUND'];
 
 /** Code for a pattern id or code ("PATTERN_1_RAPID_PASSTHROUGH" or "MM-PASS"). */
 export const toCode = (idOrCode: string | null | undefined) => (idOrCode ? PATTERN_CODES[idOrCode] ?? idOrCode : '');

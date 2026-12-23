@@ -3,7 +3,7 @@
  * The accessible equivalent of the tree. Leaf rows select the trail.
  */
 import React, { forwardRef } from 'react';
-import type { EndpointCategory } from '../../types';
+import type { EndpointCategory, StopReason } from '../../types';
 import {
   CategoryTag,
   Hash,
@@ -28,6 +28,20 @@ export interface BlocksTableProps {
   onSelectLeaf: (lotId: string) => void;
 }
 
+export const STOP_REASON_LABELS: Record<StopReason, string> = {
+  OFFRAMP_ATM: 'ATM cash-out',
+  OFFRAMP_MERCHANT: 'Merchant',
+  OFFRAMP_CRYPTO: 'Crypto/VASP',
+  EXTERNAL_BANK: 'External bank',
+  RESIDUAL_IN_ACCOUNT: 'Still in account',
+  HOP_LIMIT: 'Hop limit',
+  CYCLE: 'Cycle',
+  DE_MINIMIS: 'Below threshold',
+};
+
+export const stopReasonLabel = (r?: string | null) =>
+  r ? (STOP_REASON_LABELS as Record<string, string>)[r] ?? r : null;
+
 const kindLabel = { ROOT: 'Seed', TRANSFER: 'Transfer', ENDPOINT: 'Leaf' } as const;
 
 export const BlocksTable = forwardRef<HTMLDivElement, BlocksTableProps>(function BlocksTable(
@@ -51,11 +65,12 @@ export const BlocksTable = forwardRef<HTMLDivElement, BlocksTableProps>(function
               <Th numeric>Of origin</Th>
               <Th>Time</Th>
               <Th>Kind or off-ramp</Th>
+              <Th>Stop reason</Th>
               <Th>Block hash</Th>
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <TableMessageRow colSpan={9}>No blocks match this filter.</TableMessageRow>}
+            {rows.length === 0 && <TableMessageRow colSpan={10}>No blocks match this filter.</TableMessageRow>}
             {rows.map((b) => {
               const cat = b.isLeaf ? leafCategory(b) : null;
               const selected = b.lot_id === leafId;
@@ -104,6 +119,14 @@ export const BlocksTable = forwardRef<HTMLDivElement, BlocksTableProps>(function
                     {formatTime(b.timestamp)}
                   </Td>
                   <Td>{cat ? <CategoryTag category={cat} size="sm" /> : <span className="text-dense text-ink-secondary">{kindLabel[b.kind]}</span>}</Td>
+                  <Td muted>
+                    {b.isLeaf ? stopReasonLabel(b.stop_reason) ?? '' : ''}
+                    {b.isLeaf && b.chain_status === 'documentary_chain_broken' && (
+                      <span className="ml-1 text-warn" title="Documentary chain broken after cash withdrawal">
+                        chain broken
+                      </span>
+                    )}
+                  </Td>
                   <Td>
                     <Hash value={b.block_hash} label={`block ${b.lot_ref}`} head={6} tail={6} />
                   </Td>

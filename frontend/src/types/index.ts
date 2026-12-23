@@ -94,6 +94,8 @@ export interface Case {
   updated_at: ISODate;
   origins: Origin[];
   trace_count: number;
+  /** STR decision and deadline. Absent on older backends. */
+  str_status?: StrStatus | null;
 }
 
 export interface CaseCreate {
@@ -219,7 +221,23 @@ export interface BlockBase {
   block_hash?: string | null;
   parent_hash?: string | null;
   endpoint?: BlockEndpoint | null;
+  /** Why a leaf stopped. Null on non-leaf blocks. */
+  stop_reason?: StopReason | null;
+  /** 'documentary_chain_broken' after a cash withdrawal. Null on non-leaf blocks. */
+  chain_status?: ChainStatus | null;
 }
+
+export type StopReason =
+  | 'OFFRAMP_ATM'
+  | 'OFFRAMP_MERCHANT'
+  | 'OFFRAMP_CRYPTO'
+  | 'EXTERNAL_BANK'
+  | 'RESIDUAL_IN_ACCOUNT'
+  | 'HOP_LIMIT'
+  | 'CYCLE'
+  | 'DE_MINIMIS';
+
+export type ChainStatus = 'intact' | 'documentary_chain_broken';
 
 export interface Block extends BlockBase {
   /** Sorted in Merkle leaf order: amount desc, then lot_ref asc. */
@@ -285,6 +303,14 @@ export interface VerifyResponse {
   merkle: VerifyMerkle;
   first_broken?: BrokenBlock | null;
   verified_at: ISODate;
+  /** Named checks: always 'merkle_root'; run scope also 'tree_integrity'. */
+  checks?: VerifyCheck[];
+}
+
+export interface VerifyCheck {
+  name: 'merkle_root' | 'tree_integrity' | string;
+  ok: boolean;
+  message: string;
 }
 
 export interface ExposureRow {
@@ -325,8 +351,21 @@ export interface HoldRecommendation {
   pseudo_id: string;
   bank_code?: string | null;
   amount_to_hold: Money;
-  basis: 'RETAINED_BALANCE';
+  basis: 'RETAINED_BALANCE' | string;
   current_balance: Money;
+  /** 1 = received directly from the victim */
+  layer?: number;
+  /** 'L1', 'L2' and so on */
+  layer_label?: string;
+  traced_tainted_amount?: Money;
+  /** min(traced, balance, reported amount) */
+  recommended_hold?: Money;
+  hold_cap_basis?: 'traced_lots' | 'balance' | 'reported_amount' | string;
+  /** True when the balance is larger than the recommended hold */
+  over_freeze?: boolean;
+  /** Part of the balance to leave unfrozen; 0.00 unless over_freeze */
+  release_amount?: Money;
+  rationale?: string;
 }
 
 /** Body of POST /api/cases/{case_id}/trace-compare. Omit policies to run all four. */
@@ -351,9 +390,163 @@ export interface CompareRun {
   total: Money;
 }
 
+export interface CompareRow {
+  category: EndpointCategory;
+  /** Amount per policy, keyed by policy name */
+  amounts: Partial<Record<AllocationPolicy | string, Money>>;
+  min: Money;
+  max: Money;
+  spread: Money;
+  /** Policy that gives the lowest amount; first policy wins ties */
+  conservative_policy: AllocationPolicy | string;
+  /** spread / max as '0.0000' to '1.0000' */
+  sensitivity: string;
+}
+
 export interface TraceCompareResponse {
   runs: CompareRun[];
   categories: EndpointCategory[];
+  rows?: CompareRow[];
+  /** Sum of row minimums */
+  floor?: Money;
+  /** Sum of row maximums */
+  ceiling?: Money;
+}
+
+// ------------------------------------------------------------------ exports, schedule, method statement
+
+export type CfcfrmsActionType =
+  | 'HOLD'
+  | 'TRAIL_UPDATE_ONLY'
+  | 'VASP_HOLD_REQUEST'
+  | 'CASH_WITHDRAWN'
+  | 'MERCHANT_SETTLEMENT';
+
+/** One row of the CFCFRMS action draft. Draft, not a filed notice. */
+export interface CfcfrmsAction {
+  layer: number;
+  layer_label: string;
+  bank_code?: string | null;
+  account_pseudonym: string;
+  action_type: CfcfrmsActionType;
+  /** 2dp string; 0.00 unless action_type is HOLD */
+  amount_to_hold: Money;
+  payment_refs: string[];
+  first_credit_at?: ISODate | null;
+  policy: AllocationPolicy | string;
+  rationale: string;
+  /** Starts with 'DRAFT notice under s.94/s.106 BNSS' */
+  notice_text: string;
+  draft: boolean;
+}
+
+export interface CfcfrmsExport {
+  run_id: UUID;
+  label: 'DRAFT' | string;
+  actions: CfcfrmsAction[];
+}
+
+export type ExportFormat = 'csv' | 'json';
+
+export interface ScheduleRow {
+  seq: number;
+  timestamp_ist: string;
+  hop: number;
+  from_pseudo?: string | null;
+  to_pseudo?: string | null;
+  channel?: string | null;
+  payment_ref?: string | null;
+  /** 2dp string */
+  amount: Money;
+  parent_lot_ref?: string | null;
+  lot_ref: string;
+  lot_kind?: string | null;
+  policy?: AllocationPolicy | string;
+  parent_hash?: string | null;
+  block_hash?: string | null;
+}
+
+export interface TracingSchedule {
+  run_id: UUID;
+  merkle_root?: string | null;
+  rows: ScheduleRow[];
+}
+
+export type MethodCaveatCode =
+  | 'TIMESTAMP_TIES'
+  | 'CASH_EXIT'
+  | 'RESIDUAL'
+  | 'HOP_LIMIT'
+  | 'DE_MINIMIS'
+  | 'NOT_PROOF'
+  | 'NOT_LEGAL_ADVICE';
+
+export interface MethodCaveat {
+  code: MethodCaveatCode | string;
+  text: string;
+  lot_refs?: string[];
+}
+
+export interface MethodAlternative {
+  policy: AllocationPolicy | string;
+  note: string;
+}
+
+/** GET /api/trace-runs/{run_id}/method-statement */
+export interface MethodStatement {
+  policy: AllocationPolicy | string;
+  legal_basis: string;
+  when_appropriate: string;
+  alternatives: MethodAlternative[];
+  caveats: MethodCaveat[];
+}
+
+// ------------------------------------------------------------------ STR decision
+
+export type StrDecision = 'FILE' | 'NOT_FILE' | 'PENDING';
+export type StrDueStatus = 'on_track' | 'due_soon' | 'overdue' | 'filed';
+
+export interface StrStatus {
+  decision: StrDecision;
+  reason?: string | null;
+  suspicion_formed_at?: ISODate | null;
+  /** 7 working days after suspicion_formed_at; null until that is set */
+  str_due_at?: ISODate | null;
+  due_status?: StrDueStatus | null;
+  principal_officer?: string | null;
+  filed_at?: ISODate | null;
+  fiu_ack_ref?: string | null;
+}
+
+/** Body of PATCH /api/cases/{id}/str-decision. NOT_FILE needs a reason. Omitted fields stay unchanged. */
+export interface StrDecisionRequest {
+  actor: string;
+  decision: StrDecision;
+  reason?: string;
+  suspicion_formed_at?: ISODate;
+  principal_officer?: string;
+  filed_at?: ISODate;
+  fiu_ack_ref?: string;
+}
+
+/** The report JSON carries the same block without due_status. */
+export type ReportStrDecision = Omit<StrStatus, 'due_status'>;
+
+/** POST /api/reports/evidence-pack/verify */
+export interface EvidenceFileCheck {
+  name: string;
+  expected: string;
+  actual: string;
+  ok: boolean;
+}
+
+export interface EvidenceVerifyResult {
+  ok: boolean;
+  files: EvidenceFileCheck[];
+  /** Listed in manifest.json but absent from the zip */
+  missing: string[];
+  /** In the zip but not in the manifest (for example the certificate files) */
+  extra: string[];
 }
 
 /** POST /api/simulator/tamper. Demo tool only. */
@@ -406,13 +599,35 @@ export type IndicatorCode =
   | 'MM-LAYER'
   | 'MM-CYCLE'
   | 'MM-DWELL'
-  | 'MM-NEWACC';
+  | 'MM-NEWACC'
+  | 'MM-STRUCT'
+  | 'MM-ROUND';
 
 export interface RedFlagIndicator {
   code: IndicatorCode | string;
   label: string;
   source: string;
   evidence: string[];
+  points?: number;
+  family?: RiskFamily;
+  observed?: string | number | null;
+  threshold?: string | number | null;
+  evidence_refs?: string[];
+}
+
+export type RiskFamily = 'flow' | 'behaviour' | 'linkage' | 'profile';
+export type RiskPointsBand = 'Low' | 'Medium' | 'High' | 'Critical';
+
+/** One scored rule hit behind risk_points. */
+export interface RiskBreakdownItem {
+  code: IndicatorCode | string;
+  label: string;
+  points: number;
+  family: RiskFamily;
+  observed?: string | number | null;
+  threshold?: string | number | null;
+  /** Transaction refs that support the hit */
+  evidence_refs: string[];
 }
 
 export interface AccountAssessment {
@@ -442,6 +657,13 @@ export interface AccountAssessment {
   patterns_detected?: Array<string | RedFlagIndicator> | null;
   /** Full indicator objects (code, label, source, evidence lines) for patterns_detected. */
   indicators?: RedFlagIndicator[] | null;
+  /** Scored rule hits. Empty for merchant and seed accounts. */
+  breakdown?: RiskBreakdownItem[];
+  /** 0 to 100: sum of points, capped. */
+  risk_points?: number;
+  /** Critical needs at least two families. Low <25, Medium 25-49, High 50-74, Critical 75+. */
+  band?: RiskPointsBand;
+  rules_version?: string;
   created_at: ISODate;
 }
 
@@ -564,6 +786,24 @@ export interface ReconciliationSummary {
   discrepancy: Money;
   policy_used: AllocationPolicy;
   details: ReconciliationDetail[];
+  /** Null on runs with no lot tree */
+  buckets?: ReconciliationBuckets | null;
+  /** True when the bucket sum equals the seed amount exactly */
+  check_ok?: boolean | null;
+  /** Seed amount minus bucket sum */
+  difference?: Money | null;
+}
+
+export interface ReconciliationBuckets {
+  residual: Money;
+  cashed_out: Money;
+  merchant: Money;
+  crypto: Money;
+  external_bank: Money;
+  /** De minimis, hop limit and cycle leaves */
+  dissipated: Money;
+  /** Leaves with no stop reason */
+  unattributed: Money;
 }
 
 // ------------------------------------------------------------------ identity and disclosures
@@ -861,6 +1101,8 @@ export interface CaseReport {
     narrative: string;
     caveat?: string;
   };
+  method_statement?: MethodStatement | null;
+  str_decision?: ReportStrDecision | null;
   identity_disclosure?: {
     mode: 'PSEUDONYMOUS' | 'PARTIAL_DISCLOSURE' | string;
     accounts_disclosed: string[];

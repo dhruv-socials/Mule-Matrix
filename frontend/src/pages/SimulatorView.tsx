@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Radio, RotateCcw, Send } from 'lucide-react';
-import { api, errorMessage } from '../api/client';
+import { ApiError, api, errorMessage } from '../api/client';
 import type { PageProps } from '../app/routes';
 import type { Account, Bank, Case, PaymentChannel, SimulatorStatus, SimulatorTransferResponse } from '../types';
 import {
@@ -284,7 +284,7 @@ const TransferForm: React.FC<{ accounts: Account[]; loaded: boolean; onSent: () 
       toast.success('Transfer posted', `${inr(a)} from ${sender} to ${receiver}, ${res.transaction_ref}.`);
       await onSent();
     } catch (err) {
-      setError(errorMessage(err));
+      setError(err instanceof ApiError && err.status === 403 ? 'Demo reset is disabled on this deployment' : errorMessage(err));
     } finally {
       setSubmitting(false);
     }

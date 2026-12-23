@@ -4,12 +4,27 @@
  */
 import type { MoneyLike } from '../../types';
 
-/** Parses a decimal string or number. Returns 0 for null, undefined, '' and NaN. */
+/**
+ * Parses a decimal string or number. Absent input (null, undefined, '' or whitespace) is 0, so
+ * sums over optional fields still work. Malformed input ("abc", NaN, Infinity) returns NaN, never 0,
+ * so it cannot pass for a real zero amount. Use isMoneyValue() to test, inr() and <Money> show a dash.
+ */
 export function toNumber(v: MoneyLike | null | undefined): number {
-  if (v === null || v === undefined || v === '') return 0;
+  if (v === null || v === undefined) return 0;
+  if (typeof v === 'string' && v.trim() === '') return 0;
   const n = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(n) ? n : 0;
+  return Number.isFinite(n) ? n : NaN;
 }
+
+/** True when the value is a parseable amount (absent values are not). */
+export function isMoneyValue(v: MoneyLike | null | undefined): boolean {
+  if (v === null || v === undefined) return false;
+  if (typeof v === 'string' && v.trim() === '') return false;
+  return Number.isFinite(typeof v === 'number' ? v : Number(v));
+}
+
+/** Placeholder shown for an unparseable amount. */
+export const MONEY_EMPTY = '–';
 
 /** Sums decimal strings in paise to avoid float drift, returns rupees as a number. */
 export function sumMoney(values: Array<MoneyLike | null | undefined>): number {
@@ -20,6 +35,7 @@ export function sumMoney(values: Array<MoneyLike | null | undefined>): number {
 /** ₹1,20,000.00. Pass digits=0 only where whole rupees are explicitly wanted. */
 export const inr = (n: MoneyLike | null | undefined, digits = 2) => {
   const v = toNumber(n);
+  if (Number.isNaN(v)) return MONEY_EMPTY;
   const s = Math.abs(v).toLocaleString('en-IN', {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
@@ -30,6 +46,7 @@ export const inr = (n: MoneyLike | null | undefined, digits = 2) => {
 /** Compact lakh / crore form (₹1.2 L, ₹3.4 Cr). Allowed only in legends such as the edge-width key. */
 export function inrCompact(n: MoneyLike | null | undefined): string {
   const v = toNumber(n);
+  if (Number.isNaN(v)) return MONEY_EMPTY;
   const a = Math.abs(v);
   const sign = v < 0 ? '-' : '';
   if (a >= 1e7) return `${sign}₹${trim(a / 1e7)} Cr`;
@@ -41,7 +58,7 @@ const trim = (x: number) => (Math.round(x * 10) / 10).toLocaleString('en-IN', { 
 
 /** "37.50%" from a 2dp string or a number. */
 export const pct = (v: MoneyLike | null | undefined, digits = 1) =>
-  `${toNumber(v).toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
+  Number.isNaN(toNumber(v)) ? MONEY_EMPTY : `${toNumber(v).toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}%`;
 
 /** "0.42" -> "42%" for 0..1 fractions. */
 export const fractionPct = (v: number | null | undefined, digits = 0) => pct((v ?? 0) * 100, digits);

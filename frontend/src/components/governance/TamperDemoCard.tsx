@@ -5,7 +5,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlaskConical, GitFork, RefreshCw } from 'lucide-react';
-import { api, errorMessage, isConflict } from '../../api/client';
+import { ApiError, api, errorMessage, isConflict } from '../../api/client';
 import type { NavTarget } from '../../app/routes';
 import type { Block, Case, TamperResponse, TraceRunSummary } from '../../types';
 import {
@@ -46,6 +46,8 @@ const flatten = (root: Block): Block[] => {
 
 const kindLabel = (b: Block) =>
   b.kind === 'ROOT' ? 'Origin' : b.kind === 'ENDPOINT' ? endpointLabel(b.endpoint?.category) || 'Endpoint' : 'Transfer';
+
+const DEMO_DISABLED = 'Demo reset is disabled on this deployment';
 
 export const TamperDemoCard: React.FC<{
   cases: Case[];
@@ -116,7 +118,7 @@ export const TamperDemoCard: React.FC<{
       toast.warning(`Block ${res.lot_ref} altered`, 'Verify trail on Provenance will now report the broken link.');
       if (caseId) await load(caseId);
     } catch (err) {
-      setTamperError(errorMessage(err));
+      setTamperError(err instanceof ApiError && err.status === 403 ? DEMO_DISABLED : errorMessage(err));
     } finally {
       setTampering(false);
     }

@@ -234,7 +234,7 @@ export const AccountsPage: React.FC<PageProps> = ({
                         </Td>
                         <Td>{categoryLabel(a.category)}</Td>
                         <Td>
-                          <RiskBadge score={toScore(a.confidence_score)} size="sm" />
+                          <RiskBadge score={toScore(a.confidence_score)} pointsBand={a.band} size="sm" />
                         </Td>
                         <Td numeric>
                           <Money value={a.attributed_amount} />

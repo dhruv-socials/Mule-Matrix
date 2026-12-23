@@ -9,6 +9,8 @@ export const PATTERN_CODES: Record<string, string> = {
   PATTERN_5_CIRCULAR_FLOW: 'MM-CYCLE',
   PATTERN_6_SHORT_DWELL: 'MM-DWELL',
   PATTERN_7_NEW_ACCOUNT: 'MM-NEWACC',
+  PATTERN_8_STRUCTURING: 'MM-STRUCT',
+  PATTERN_9_ROUND_AMOUNTS: 'MM-ROUND',
 };
 
 /** Short labels per code, used when the API sent only a code. */
@@ -20,6 +22,16 @@ export const INDICATOR_LABELS: Record<string, string> = {
   'MM-CYCLE': 'Round-tripping',
   'MM-DWELL': 'Short dwell time',
   'MM-NEWACC': 'New account with high activity',
+  'MM-STRUCT': 'Structuring near reporting thresholds',
+  'MM-ROUND': 'Round-amount transfers',
+};
+
+/** Rule families used by the risk breakdown. */
+export const FAMILY_LABELS: Record<string, string> = {
+  flow: 'Flow',
+  behaviour: 'Behaviour',
+  linkage: 'Linkage',
+  profile: 'Profile',
 };
 
 /** Normalises patterns_detected (plain ids, codes or indicator objects) to indicator objects. */

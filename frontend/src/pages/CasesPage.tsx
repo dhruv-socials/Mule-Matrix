@@ -4,11 +4,12 @@
  * Choosing a row opens the case summary.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Briefcase } from 'lucide-react';
+import { Briefcase, Check } from 'lucide-react';
 import type { PageProps } from '../app/routes';
 import { api, errorMessage } from '../api/client';
 import type { AccountAssessment, Case, TraceRunSummary } from '../types';
 import {
+  Badge,
   Button,
   EmptyState,
   InlineMessage,
@@ -21,6 +22,7 @@ import {
   Td,
   Th,
   Tr,
+  formatDate,
   formatDateTime,
   parseDate,
   policyShort,
@@ -59,6 +61,18 @@ async function loadExtras(c: Case): Promise<CaseExtras> {
     failed: runs === null && assessments === null,
   };
 }
+
+const StrChip: React.FC<{ status?: string | null; due?: string | null }> = ({ status, due }) => {
+  if (!status) return <span className="text-ink-muted">–</span>;
+  const tone = status === 'overdue' ? 'danger' : status === 'due_soon' ? 'warning' : status === 'filed' ? 'outline' : 'neutral';
+  const text = ({ on_track: 'On track', due_soon: 'Due soon', overdue: 'Overdue', filed: 'Filed' } as Record<string, string>)[status] ?? status;
+  return (
+    <Badge tone={tone} size="sm" icon={status === 'filed' ? Check : undefined}>
+      {text}
+      {due ? `, ${formatDate(due)}` : ''}
+    </Badge>
+  );
+};
 
 export const CasesPage: React.FC<PageProps> = (props) => {
   const { onNavigate, dataVersion } = props;
@@ -181,6 +195,7 @@ export const CasesPage: React.FC<PageProps> = (props) => {
               <Th numeric sort={sortState('origin')} onSort={() => toggle('origin')}>
                 Origin amount
               </Th>
+              <Th>STR due</Th>
               <Th sort={sortState('run')} onSort={() => toggle('run')}>
                 Latest run
               </Th>
@@ -218,6 +233,9 @@ export const CasesPage: React.FC<PageProps> = (props) => {
                     <CaseStatusBadge status={c.status} />
                   </Td>
                   <Td numeric>{c.origins.length ? <Money value={origin} /> : <span className="text-ink-muted">No origin</span>}</Td>
+                  <Td className="whitespace-nowrap">
+                    <StrChip status={c.str_status?.due_status} due={c.str_status?.str_due_at} />
+                  </Td>
                   <Td className="whitespace-nowrap">
                     {x === undefined ? (
                       <span className="text-ink-muted">Loading</span>

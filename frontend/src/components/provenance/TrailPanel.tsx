@@ -2,9 +2,9 @@
  * Trail panel: the root-to-leaf chain of the selected off-ramp, with hash verification and the
  * Merkle inclusion proof. Region labelled "Trail".
  */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { CircleCheck, CircleDashed, CircleX, Copy, Download, Link2, ShieldCheck, X } from 'lucide-react';
-import type { BlockBase, TrailResponse, VerifyResponse } from '../../types';
+import type { BlockBase, MethodStatement, TrailResponse, VerifyResponse } from '../../types';
 import {
   Button,
   categoryMeta,
@@ -26,13 +26,15 @@ import {
   useToast,
   CategorySwatch,
 } from '../ui';
-import { saveDownload } from '../../api/client';
+import { api, saveDownload } from '../../api/client';
 import { midSentence, type FlatBlock } from './layout';
+import { stopReasonLabel } from './BlocksTable';
 
 export type TrailLoad = 'idle' | 'loading' | 'ready' | 'legacy' | 'error';
 type LinkState = 'unchecked' | 'verified' | 'broken' | 'unverified';
 
 export interface TrailPanelProps {
+  runId?: string | null;
   leaf: FlatBlock | null;
   /** Blocks root to leaf; from the trail endpoint, or from the tree while it loads */
   blocks: BlockBase[];
@@ -106,6 +108,7 @@ const AccountLine: React.FC<{ bank?: string | null; pseudo?: string | null }> = 
 );
 
 export const TrailPanel: React.FC<TrailPanelProps> = ({
+  runId,
   leaf,
   blocks,
   trail,
@@ -123,6 +126,19 @@ export const TrailPanel: React.FC<TrailPanelProps> = ({
   className,
 }) => {
   const toast = useToast();
+  const [method, setMethod] = useState<MethodStatement | null>(null);
+  useEffect(() => {
+    setMethod(null);
+    if (!runId) return;
+    let live = true;
+    api
+      .getMethodStatement(runId)
+      .then((m) => live && setMethod(m))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [runId]);
   const regionClass = cn(
     'flex w-panel max-w-full shrink-0 flex-col overflow-hidden border-l border-line bg-surface',
     className
@@ -183,6 +199,8 @@ export const TrailPanel: React.FC<TrailPanelProps> = ({
   const allHash = verify ? verify.links.every((l) => l.hash_ok) : null;
   const allParent = verify ? verify.links.every((l) => l.parent_ok) : null;
   const merkleRoot = trail?.merkle_root ?? verify?.merkle.stored_root ?? null;
+  const trailRefs = new Set(blocks.map((b) => b.lot_ref));
+  const caveats = (method?.caveats ?? []).filter((c) => (c.lot_refs ?? []).some((r) => trailRefs.has(r)));
   const canVerify = load === 'ready' && !!trail;
 
   const copyAll = async () => {
@@ -231,6 +249,17 @@ export const TrailPanel: React.FC<TrailPanelProps> = ({
           {n} {n === 1 ? 'block' : 'blocks'}, {inr(leaf.amount)} attributed, {pct(share)} of origin
           {elapsed !== null && elapsed > 0 ? `, ${formatDuration(elapsed)} from seed` : ''}
         </p>
+        {(leaf.stop_reason || leaf.chain_status) && (
+          <p className="mt-1 text-dense text-ink-secondary">
+            {leaf.stop_reason ? `Stopped: ${stopReasonLabel(leaf.stop_reason)}.` : ''}
+            {leaf.chain_status === 'documentary_chain_broken' && (
+              <span className="text-warn">
+                {' '}
+                Documentary chain broken after a cash withdrawal. Further tracing needs other evidence.
+              </span>
+            )}
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
@@ -308,6 +337,11 @@ export const TrailPanel: React.FC<TrailPanelProps> = ({
               <Check ok={allHash}>Recomputed each block hash from parent hash, transfer ref, from, to, amount, hop and time</Check>
               <Check ok={allParent}>Checked each parent link</Check>
               <Check ok={verify.merkle.included}>Checked Merkle inclusion against the stored run root</Check>
+              {(verify.checks ?? []).map((c) => (
+                <Check key={c.name} ok={c.ok}>
+                  <span className="font-mono text-meta">{c.name}</span>: {c.message}
+                </Check>
+              ))}
             </ul>
             <p className="mt-2 text-meta text-ink-muted">
               Checked {formatDateTime(verify.verified_at)}. Recorded in the audit log.
@@ -415,6 +449,28 @@ export const TrailPanel: React.FC<TrailPanelProps> = ({
               );
             })}
           </ol>
+        )}
+
+        {/* Method */}
+        {method && (
+          <details className="mt-2 rounded-control border border-line px-3 py-2 text-dense">
+            <summary className="cursor-pointer font-medium text-ink">
+              Method{caveats.length > 0 ? `, ${caveats.length} ${caveats.length === 1 ? 'caveat' : 'caveats'} on this trail` : ''}
+            </summary>
+            <div className="mt-2 space-y-2 text-ink">
+              <p>
+                <span className="text-ink-muted">Legal basis: </span>
+                {method.legal_basis}
+              </p>
+              {caveats.length > 0 && (
+                <ul className="list-disc space-y-1 pl-4">
+                  {caveats.map((c, i) => (
+                    <li key={`${c.code}-${i}`}>{c.text}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </details>
         )}
 
         {/* Merkle proof */}

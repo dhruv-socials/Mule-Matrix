@@ -15,7 +15,14 @@ import type {
   Case,
   CaseCreate,
   CaseReport,
+  CfcfrmsExport,
   EndpointObservation,
+  EvidenceVerifyResult,
+  ExportFormat,
+  MethodStatement,
+  StrDecisionRequest,
+  StrStatus,
+  TracingSchedule,
   ExposureResponse,
   FundLot,
   GraphResponse,
@@ -115,6 +122,8 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 
 const post = <T>(url: string, body?: unknown) =>
   fetchJson<T>(url, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
+const patch = <T>(url: string, body?: unknown) =>
+  fetchJson<T>(url, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) });
 const put = <T>(url: string, body?: unknown) =>
   fetchJson<T>(url, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) });
 
@@ -163,6 +172,9 @@ export const api = {
   /** UUID or case_ref */
   getCase: (idOrRef: string) => fetchJson<Case>(`${API_BASE}/cases/${seg(idOrRef)}`),
   createCase: (data: CaseCreate) => post<Case>(`${API_BASE}/cases`, data),
+  /** Records the STR file / not-file decision. NOT_FILE needs a reason (422 otherwise). Audited. */
+  updateStrDecision: (caseId: string, body: StrDecisionRequest) =>
+    patch<StrStatus>(`${API_BASE}/cases/${seg(caseId)}/str-decision`, body),
 
   // ---------------------------------------------------------------- trace (case scoped)
   /** Runs a trace. Policies FIFO, LIFO, PROPORTIONAL, LIBR; min_amount is a decimal string. */
@@ -200,6 +212,24 @@ export const api = {
   compareTracePolicies: (caseId: string, body: TraceCompareRequest = {}) =>
     post<TraceCompareResponse>(`${API_BASE}/cases/${seg(caseId)}/trace-compare`, body),
 
+  /** Tracing schedule as JSON. 409 for a failed run or one without block hashes. */
+  getTraceSchedule: (runId: string) =>
+    fetchJson<TracingSchedule>(`${API_BASE}/trace-runs/${seg(runId)}/schedule${qs({ format: 'json' })}`),
+  downloadTraceSchedule: async (runId: string, format: ExportFormat = 'csv'): Promise<Download> => {
+    const res = await request(`${API_BASE}/trace-runs/${seg(runId)}/schedule${qs({ format })}`);
+    return { blob: await res.blob(), filename: filenameFrom(res, `tracing-schedule-${runId}.${format}`) };
+  },
+  /** CFCFRMS action draft as JSON. A draft for review, not a filed notice. */
+  getCfcfrmsExport: (runId: string) =>
+    fetchJson<CfcfrmsExport>(`${API_BASE}/trace-runs/${seg(runId)}/cfcfrms-export${qs({ format: 'json' })}`),
+  downloadCfcfrmsExport: async (runId: string, format: 'csv' = 'csv'): Promise<Download> => {
+    const res = await request(`${API_BASE}/trace-runs/${seg(runId)}/cfcfrms-export${qs({ format })}`);
+    return { blob: await res.blob(), filename: filenameFrom(res, `cfcfrms-actions-${runId}.${format}`) };
+  },
+  /** 404 for an unknown run, 409 when the run has no lot tree. */
+  getMethodStatement: (runId: string) =>
+    fetchJson<MethodStatement>(`${API_BASE}/trace-runs/${seg(runId)}/method-statement`),
+
   // ---------------------------------------------------------------- reports (spec B4)
   /**
    * STR draft as JSON. Draft for review, not a filed report. `requester` is the acting user: the
@@ -217,11 +247,19 @@ export const api = {
     const res = await request(`${API_BASE}/cases/${seg(caseId)}/report${qs({ format: 'goaml_xml', run_id: runId, requester })}`);
     return { blob: await res.blob(), filename: filenameFrom(res, `str-draft-${caseId}.xml`) };
   },
-  /** Evidence pack zip (trail.json, transactions.csv, report.json, manifest.json, certificate.txt). Audited. */
+  /** Evidence pack zip (manifest, trail, transactions, report, schedule, certificates, hash report). Audited. */
   downloadEvidencePack: async (caseId: string, runId?: string | null, requester?: string): Promise<Download> => {
     const res = await request(`${API_BASE}/cases/${seg(caseId)}/evidence-pack${qs({ run_id: runId, requester })}`);
     return { blob: await res.blob(), filename: filenameFrom(res, `evidence-pack-${caseId}.zip`) };
   },
+
+  /** Checks an evidence pack zip against its manifest. Sends the raw bytes (max 50 MB). Audited. */
+  verifyEvidencePack: (file: Blob) =>
+    fetchJson<EvidenceVerifyResult>(`${API_BASE}/reports/evidence-pack/verify`, {
+      method: 'POST',
+      body: file,
+      headers: { 'Content-Type': 'application/zip' },
+    }),
 
   // ---------------------------------------------------------------- screening (alerts)
   getScreeningCandidates: () => fetchJson<ScreeningResponse>(`${API_BASE}/screening/candidates`),

@@ -19,7 +19,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { ChevronDown, ChevronUp, CircleX, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleX, Unlink, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { EndpointCategory, VerifyResponse } from '../../types';
 import {
   categoryMeta,
@@ -51,6 +51,7 @@ import {
   type Placed,
   type TreeIndex,
 } from './layout';
+import { stopReasonLabel } from './BlocksTable';
 
 // ------------------------------------------------------------------ context shared with nodes and edges
 
@@ -94,6 +95,8 @@ export function blockAccessibleName(b: FlatBlock, onTrail: boolean): string {
   if (t) parts.push(t);
   if (b.account_risk) parts.push(`risk ${b.account_risk.band.toLowerCase()}`);
   if (b.isLeaf) parts.push(`off-ramp ${b.endpoint ? categoryMeta(b.endpoint.category).label : 'not classified'}`);
+  if (b.isLeaf && b.stop_reason) parts.push(`stopped: ${stopReasonLabel(b.stop_reason)}`);
+  if (b.isLeaf && b.chain_status === 'documentary_chain_broken') parts.push('documentary chain broken');
   if (onTrail) parts.push('on the selected trail');
   return parts.join(', ');
 }
@@ -211,6 +214,17 @@ const BlockNode: React.FC<NodeProps<BlockRFNode>> = ({ data }) => {
               )}
             </span>
             <span className="truncate text-ink">{meta ? meta.label : 'Not classified'}</span>
+            {b.chain_status === 'documentary_chain_broken' && (
+              <Unlink className="h-3 w-3 shrink-0 text-warn" strokeWidth={2} aria-hidden="true" />
+            )}
+            {b.stop_reason && (
+              <span
+                className="ml-auto shrink-0 truncate rounded-tag bg-n-100 px-1 text-ink-secondary"
+                title={b.chain_status === 'documentary_chain_broken' ? 'Documentary chain broken after cash withdrawal' : undefined}
+              >
+                {stopReasonLabel(b.stop_reason)}
+              </span>
+            )}
           </>
         ) : (
           <span className={cn('truncate', isRoot ? 'text-n-300' : 'text-ink-muted')}>

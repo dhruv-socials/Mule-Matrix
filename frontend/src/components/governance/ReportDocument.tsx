@@ -489,6 +489,48 @@ export const ReportDocument: React.FC<{ report: CaseReport; audit: AuditEvent[] 
         </ReportTable>
       </Section>
 
+      {report.method_statement && (
+        <Section
+          id="rep-method"
+          title="Method and limitations"
+          description="How the money was attributed to the origin, and what that attribution cannot show."
+        >
+          <div className="grid gap-x-8 md:grid-cols-2">
+            <KeyValueList
+              items={[
+                { label: 'Allocation policy', value: policyLabel(report.method_statement.policy) },
+                { label: 'Legal basis', value: report.method_statement.legal_basis },
+                { label: 'When appropriate', value: report.method_statement.when_appropriate },
+              ]}
+            />
+            <div className="space-y-4">
+              {report.method_statement.alternatives.length > 0 && (
+                <div>
+                  <h3 className="text-body font-medium text-ink">Alternative policies</h3>
+                  <ul className="mt-1 space-y-1 text-dense text-ink">
+                    {report.method_statement.alternatives.map((a) => (
+                      <li key={a.policy}>
+                        <span className="font-medium">{policyLabel(a.policy)}.</span> <span className="text-ink-secondary">{a.note}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {report.method_statement.caveats.length > 0 && (
+                <div>
+                  <h3 className="text-body font-medium text-ink">Caveats</h3>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-dense text-ink">
+                    {report.method_statement.caveats.map((cv, i) => (
+                      <li key={`${cv.code}-${i}`}>{cv.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </div>
+        </Section>
+      )}
+
       <Section id="rep-audit" title="Audit excerpt" description="Most recent logged actions on this case, its trace runs and its disclosure requests.">
         {auditError ? (
           <p className="text-body text-ink-secondary">The audit excerpt could not be loaded: {auditError}</p>
