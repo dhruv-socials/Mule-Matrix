@@ -53,6 +53,15 @@ class FundLot(Base):
         ForeignKey("transactions.id"), nullable=True
     )
     hop_count: Mapped[int] = mapped_column(Integer, default=0)
+    # SEED (a run's root), TRANSFER, or a leaf that holds funds where they stopped:
+    # RETAINED, HOP_LIMIT or CYCLE. NULL on lots created before hash-linked blocks.
+    lot_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # When the funds of this block arrived: the transfer's timestamp (the seed's for the
+    # root); a leaf keeps its parent's arrival time. Part of the block hash.
+    event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Hash-linked blocks (services/block_hash.py). NULL for legacy, unhashed lots.
+    block_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    parent_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

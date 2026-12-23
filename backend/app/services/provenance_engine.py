@@ -1,8 +1,9 @@
 """CBDC-inspired fund provenance engine.
 
-Handles origins, parent-child fund lots, FIFO & Proportional allocation,
-reconciliation, reversals, and attribution invariant checks.
-Uses exact Python Decimal for all monetary math.
+Handles origins, parent-child fund lots, reconciliation, reversals, and attribution
+invariant checks. Uses exact Python Decimal for all monetary math. Trace attribution
+itself (FIFO, LIFO, PROPORTIONAL, LIBR over balance-at-time) lives in ledger_replay.py.
+Lot rows only flush here: the caller owns the transaction and commits it.
 """
 
 from datetime import datetime, timezone
@@ -19,6 +20,7 @@ from app.models.lineage_event import LineageEvent, LineageEventType
 from app.models.origin import Origin, OriginStatus
 from app.models.trace_run import AllocationPolicy, TraceRun
 from app.models.transaction import Transaction, TransactionStatus
+from app.services import lot_chain
 
 
 def quantize_amount(val: Decimal) -> Decimal:
@@ -26,6 +28,13 @@ def quantize_amount(val: Decimal) -> Decimal:
     if isinstance(val, (int, float, str)):
         val = Decimal(str(val))
     return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+class _PolicyOnly:
+    """Stand-in run for hashing a root lot before its TraceRun row is loaded."""
+
+    def __init__(self, policy: AllocationPolicy):
+        self.allocation_policy = policy
 
 
 class InvariantViolationError(Exception):
@@ -72,12 +81,19 @@ class ProvenanceEngine:
         origin: Origin,
         receiving_account_id: UUID,
         trace_run_id: Optional[UUID] = None,
+        policy: Optional[AllocationPolicy] = None,
     ) -> FundLot:
         """Create the root lot (hop 0) at the seed transaction's receiving account.
 
         Without trace_run_id this is the origin's untraced root lot; with it, the root of
-        that trace run's own lot tree.
+        that trace run's own lot tree. The lot is sealed as a SEED block whose parent_hash
+        is the hash of the seed event.
         """
+        seed_ts = (
+            db.query(Transaction.timestamp)
+            .filter(Transaction.id == origin.seed_transaction_id)
+            .scalar()
+        )
         lot_ref = f"LOT-{uuid4().hex[:8].upper()}"
         lot = FundLot(
             lot_ref=lot_ref,
@@ -90,7 +106,13 @@ class ProvenanceEngine:
             status=LotStatus.ACTIVE,
             source_transaction_id=origin.seed_transaction_id,
             hop_count=0,
+            lot_kind="SEED",
+            event_at=seed_ts,
             created_at=datetime.now(timezone.utc),
+        )
+        lot.parent_hash = lot_chain.seed_parent_hash(db, origin)
+        lot.block_hash = lot_chain.recompute_block_hash(
+            db, lot, run=_PolicyOnly(policy) if trace_run_id and policy else None
         )
         db.add(lot)
         db.flush()
@@ -106,8 +128,7 @@ class ProvenanceEngine:
             created_at=datetime.now(timezone.utc),
         )
         db.add(event)
-        db.commit()
-        db.refresh(lot)
+        db.flush()
         return lot
 
     @staticmethod
@@ -151,8 +172,13 @@ class ProvenanceEngine:
             status=LotStatus.ACTIVE,
             source_transaction_id=transaction.id,
             hop_count=parent_lot.hop_count + 1,
+            lot_kind="TRANSFER",
+            event_at=transaction.timestamp,
+            parent_hash=parent_lot.block_hash,
             created_at=datetime.now(timezone.utc),
         )
+        if parent_lot.block_hash is not None:
+            child_lot.block_hash = lot_chain.recompute_block_hash(db, child_lot)
         db.add(child_lot)
         db.flush()
 
@@ -168,9 +194,7 @@ class ProvenanceEngine:
             created_at=datetime.now(timezone.utc),
         )
         db.add(lineage)
-        db.commit()
-        db.refresh(child_lot)
-        db.refresh(parent_lot)
+        db.flush()
         return child_lot
 
     @staticmethod
@@ -180,16 +204,26 @@ class ProvenanceEngine:
         account_balance: Decimal,
         policy: AllocationPolicy,
     ) -> Decimal:
-        """Calculate the attributed suspicious portion of an outgoing transaction."""
+        """Single-lot shortcut for the attributed portion of one outgoing transaction.
+
+        account_balance is the account's total balance at the moment of the debit, with
+        the lot's remaining amount as its tainted part. The trace engine itself uses the
+        full ledger replay (ledger_replay.py); this helper covers one lot and one debit.
+        """
         tx_amount = quantize_amount(transaction.amount)
         available_lot_amount = quantize_amount(lot.remaining_amount)
 
         if available_lot_amount <= Decimal("0.00") or tx_amount <= Decimal("0.00"):
             return Decimal("0.00")
 
-        if policy == AllocationPolicy.FIFO:
-            # Under FIFO: oldest suspicious lot consumed first
+        if policy in (AllocationPolicy.FIFO, AllocationPolicy.LIFO):
+            # With a single lot and no deposit history the lot is drawn first.
             return min(available_lot_amount, tx_amount)
+
+        if policy == AllocationPolicy.LIBR:
+            # Clean money (balance minus taint) is spent first.
+            clean = max(quantize_amount(account_balance) - available_lot_amount, Decimal("0.00"))
+            return min(max(tx_amount - clean, Decimal("0.00")), available_lot_amount)
 
         elif policy == AllocationPolicy.PROPORTIONAL:
             # Under Proportional:

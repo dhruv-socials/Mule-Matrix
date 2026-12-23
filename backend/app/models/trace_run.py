@@ -12,8 +12,10 @@ from app.database import Base
 
 
 class AllocationPolicy(str, enum.Enum):
-    FIFO = "FIFO"
-    PROPORTIONAL = "PROPORTIONAL"
+    FIFO = "FIFO"  # oldest deposits leave first (Clayton's Case)
+    PROPORTIONAL = "PROPORTIONAL"  # pro rata / haircut at the balance of the moment
+    LIFO = "LIFO"  # newest deposits leave first
+    LIBR = "LIBR"  # lowest intermediate balance rule: clean money is spent first
 
 
 class TraceDirection(str, enum.Enum):
@@ -52,6 +54,10 @@ class TraceRun(Base):
     window_end: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Debits carrying less traced value than this are not followed; their taint stays retained.
+    min_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 2), nullable=True, default=Decimal("0.00")
+    )
     status: Mapped[TraceStatus] = mapped_column(
         Enum(TraceStatus), default=TraceStatus.RUNNING
     )
@@ -68,6 +74,9 @@ class TraceRun(Base):
         DateTime(timezone=True), nullable=True
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Merkle root over the run's endpoint leaf blocks (services/block_hash.py).
+    merkle_root: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    hash_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     case = relationship("Case", back_populates="trace_runs", lazy="selectin")
     origin = relationship("Origin", lazy="selectin")

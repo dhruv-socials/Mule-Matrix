@@ -177,6 +177,7 @@ def run_case_trace(
         max_hops=payload.max_hops,
         window_start=payload.window_start,
         window_end=payload.window_end,
+        min_amount=payload.min_amount,
     )
 
     # After trace completes, fetch graph data and broadcast TRACE_COMPLETED
@@ -193,6 +194,7 @@ def run_case_trace(
                 "discovered_accounts": trace_run.total_accounts_discovered,
                 "endpoints_count": trace_run.total_endpoints,
                 "cycles_detected": trace_run.cycles_detected,
+                "merkle_root": trace_run.merkle_root,
                 "nodes": graph["nodes"],
                 "edges": graph["edges"],
                 "summary": graph["summary"],
@@ -268,6 +270,9 @@ def get_case_fund_lots(case_id: UUID, db: Session = Depends(get_db)):
                 source_transaction_id=lot.source_transaction_id,
                 hop_count=lot.hop_count,
                 created_at=lot.created_at,
+                lot_kind=lot.lot_kind,
+                block_hash=lot.block_hash,
+                parent_hash=lot.parent_hash,
             )
         )
     return res

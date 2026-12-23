@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from app.models.assessment import AssessmentCategory
 from app.models.trace_run import AllocationPolicy, TraceDirection, TraceStatus
 
@@ -15,6 +15,8 @@ class TraceRequest(BaseModel):
     max_hops: int = 10
     window_start: Optional[datetime] = None
     window_end: Optional[datetime] = None
+    # Debits carrying less traced value than this are not followed (their taint stays retained).
+    min_amount: Decimal = Field(default=Decimal("0.00"), ge=0)
 
 
 class TraceRunResponse(BaseModel):
@@ -36,6 +38,9 @@ class TraceRunResponse(BaseModel):
     started_at: datetime
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
+    min_amount: Optional[Decimal] = None
+    merkle_root: Optional[str] = None
+    hash_version: Optional[int] = None
 
 
 class GraphNode(BaseModel):

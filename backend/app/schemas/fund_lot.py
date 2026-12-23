@@ -25,6 +25,9 @@ class FundLotResponse(BaseModel):
     source_transaction_id: Optional[UUID] = None
     hop_count: int
     created_at: datetime
+    lot_kind: Optional[str] = None
+    block_hash: Optional[str] = None
+    parent_hash: Optional[str] = None
 
 
 class LineageEventResponse(BaseModel):

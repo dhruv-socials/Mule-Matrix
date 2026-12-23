@@ -1,29 +1,53 @@
 """Temporal trace engine for Mule Matrix.
 
-Performs time-respecting forward and backward graph traversal,
-applies provenance accounting (FIFO/Proportional), detects cycles safely,
-classifies endpoints, and records trace boundaries.
+Runs a forward trace from a case origin: the per-account ledger replay
+(ledger_replay.py) attributes the reported money under the chosen policy (FIFO, LIFO,
+PROPORTIONAL or LIBR), then this module persists the result as hash-linked fund lot
+blocks with a Merkle root, endpoint observations on every leaf, and account assessments.
+
+A run is one database transaction: rows only flush while it runs and the run commits
+once at the end. If anything fails, the run's lots and endpoints are rolled back and
+only a FAILED TraceRun row (with error_message) is kept.
 """
 
+from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import UUID, uuid4
 
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, lazyload
 
-from app.models.account import Account, AccountType
-from app.models.assessment import AccountAssessment, AssessmentCategory
+from app.models.account import Account
+from app.models.assessment import AccountAssessment
 from app.models.case import Case, CaseStatus
-from app.models.endpoint import EndpointCategory, EndpointObservation
+from app.models.endpoint import EndpointObservation
 from app.models.fund_lot import FundLot, LotStatus
+from app.models.lineage_event import LineageEvent, LineageEventType
 from app.models.origin import Origin
 from app.models.trace_run import AllocationPolicy, TraceDirection, TraceRun, TraceStatus
-from app.models.transaction import PaymentChannel, Transaction, TransactionStatus
+from app.models.transaction import Transaction
+from app.services import block_hash as bh
+from app.services import lot_chain
 from app.services.assessment_service import AssessmentService
 from app.services.audit_service import AuditService
-from app.services.graph_engine import GraphEngine
-from app.services.provenance_engine import ProvenanceEngine, quantize_amount
+from app.services.ledger_replay import (
+    KIND_SEED,
+    KIND_TRANSFER,
+    LEAF_KINDS,
+    DbLedgerSource,
+    LedgerEntry,
+    ReplayResult,
+    TraceReplay,
+    from_cents,
+    to_cents,
+)
+from app.services.provenance_engine import InvariantViolationError, ProvenanceEngine, quantize_amount
+
+
+def _new_lot_ref() -> str:
+    return f"LOT-{uuid4().hex[:12].upper()}"
 
 
 class TraceEngine:
@@ -38,9 +62,13 @@ class TraceEngine:
         window_start: Optional[datetime] = None,
         window_end: Optional[datetime] = None,
         actor: str = "investigator",
+        min_amount: Optional[Decimal] = None,
     ) -> TraceRun:
-        """Run a full temporal trace on an origin within a case."""
-        trace_run = TraceRun(
+        """Run a full temporal trace on an origin within a case (one DB transaction)."""
+        policy = AllocationPolicy(policy)
+        min_amount = quantize_amount(min_amount if min_amount is not None else Decimal("0.00"))
+        params = dict(
+            id=uuid4(),
             case_id=case.id,
             origin_id=origin.id,
             allocation_policy=policy,
@@ -48,271 +76,71 @@ class TraceEngine:
             max_hops=max_hops,
             window_start=window_start,
             window_end=window_end,
-            status=TraceStatus.RUNNING,
-            total_attributed=Decimal("0.00"),
-            total_endpoints=0,
-            total_accounts_discovered=0,
-            cycles_detected=0,
+            min_amount=min_amount,
             started_at=datetime.now(timezone.utc),
         )
-        db.add(trace_run)
-        db.commit()
-        db.refresh(trace_run)
+        case_ref, origin_ref = case.case_ref, origin.origin_ref
 
         try:
-            # 1. Fetch seed transaction and receiving account
-            seed_tx = db.query(Transaction).filter(Transaction.id == origin.seed_transaction_id).first()
-            if not seed_tx:
+            if min_amount < Decimal("0.00"):
+                raise ValueError("min_amount cannot be negative.")
+            if max_hops < 0:
+                raise ValueError("max_hops cannot be negative.")
+            trace_run = TraceRun(
+                **params,
+                status=TraceStatus.RUNNING,
+                total_attributed=Decimal("0.00"),
+                total_endpoints=0,
+                total_accounts_discovered=0,
+                cycles_detected=0,
+                hash_version=bh.HASH_VERSION,
+            )
+            db.add(trace_run)
+            db.flush()
+
+            # 1. Replay the ledgers of every account the reported money reaches.
+            source = DbLedgerSource(db)
+            seed = source.entry_for(origin.seed_transaction_id)
+            if seed is None:
                 raise ValueError("Seed transaction not found.")
+            result = TraceReplay(
+                source=source,
+                seed=seed,
+                origin_amount=to_cents(origin.origin_amount),
+                policy=policy,
+                max_hops=max_hops,
+                window_start=window_start,
+                window_end=window_end,
+                min_amount=to_cents(min_amount),
+            ).run()
 
-            seed_receiver_id = seed_tx.receiver_account_id
-            seed_sender_id = seed_tx.sender_account_id
-
-            # 2. Each run splits its own root lot, so re-running (e.g. with another
-            # policy) starts from the full origin amount and leaves earlier runs intact.
-            root_lot = ProvenanceEngine.create_initial_lot(
-                db, origin, seed_receiver_id, trace_run_id=trace_run.id
+            # 2. Persist the lot tree as hash-linked blocks; endpoints on every leaf.
+            endpoints, merkle_root = TraceEngine._persist_blocks(
+                db, trace_run, origin, seed, result, source, policy
             )
 
-            # 3. Load all accounts and transactions for graph and pattern evaluation
-            all_accounts = db.query(Account).all()
-            all_txs = db.query(Transaction).all()
-
-            accounts_by_id = {acc.id: acc for acc in all_accounts}
-            accounts_by_pseudo = {acc.pseudo_id: acc for acc in all_accounts}
-
-            # Build NetworkX graph to find global cycles
-            G = GraphEngine.build_transaction_graph(all_accounts, all_txs)
-            cycles = GraphEngine.detect_cycles(G)
-            trace_run.cycles_detected = len(cycles)
-
-            # Traversal structures
-            discovered_account_ids: Set[UUID] = {seed_receiver_id, seed_sender_id}
-            account_attributed: Dict[UUID, Decimal] = {
-                seed_receiver_id: quantize_amount(origin.origin_amount),
-                seed_sender_id: Decimal("0.00"),
-            }
-            account_hops: Dict[UUID, int] = {seed_receiver_id: 0, seed_sender_id: 0}
-
-            # Queue contains active fund lots to trace forward: (lot, incoming_timestamp, path_tuples)
-            # path_tuples prevent infinite loops in cyclical transaction graphs
-            queue: List[Tuple[FundLot, datetime, List[UUID]]] = [
-                (root_lot, seed_tx.timestamp, [seed_receiver_id])
-            ]
-
-            endpoints_created: List[EndpointObservation] = []
-            visited_tx_ids: Set[UUID] = set()
-
-            while queue:
-                current_lot, arrival_time, path = queue.pop(0)
-
-                # Check hop limit
-                if current_lot.hop_count >= max_hops:
-                    # Boundary reached
-                    ep = EndpointObservation(
-                        trace_run_id=trace_run.id,
-                        lot_id=current_lot.id,
-                        account_id=current_lot.current_account_id,
-                        category=EndpointCategory.NO_FURTHER_RECORD,
-                        attributed_amount=current_lot.remaining_amount,
-                        last_transaction_id=current_lot.source_transaction_id,
-                        reason=f"Investigation hop limit ({max_hops}) reached.",
-                        created_at=datetime.now(timezone.utc),
-                    )
-                    db.add(ep)
-                    endpoints_created.append(ep)
-                    continue
-
-                curr_acc = accounts_by_id.get(current_lot.current_account_id)
-                if not curr_acc:
-                    continue
-
-                # Query completed outgoing transactions from current_account occurring AFTER arrival_time
-                eligible_txs = [
-                    tx for tx in all_txs
-                    if tx.sender_account_id == current_lot.current_account_id
-                    and tx.status == TransactionStatus.POSTED
-                    and tx.timestamp > arrival_time
-                    and (not window_start or tx.timestamp >= window_start)
-                    and (not window_end or tx.timestamp <= window_end)
-                    and tx.id not in visited_tx_ids
-                ]
-
-                # Sort chronologically
-                eligible_txs.sort(key=lambda x: x.timestamp)
-
-                if not eligible_txs or current_lot.remaining_amount <= Decimal("0.00"):
-                    # No further eligible outgoing events: Retained balance or no further record
-                    reason_str = "Attributed funds remain in account balance at end of observation window."
-                    ep_category = EndpointCategory.RETAINED_BALANCE
-                    ep = EndpointObservation(
-                        trace_run_id=trace_run.id,
-                        lot_id=current_lot.id,
-                        account_id=current_lot.current_account_id,
-                        category=ep_category,
-                        attributed_amount=current_lot.remaining_amount,
-                        last_transaction_id=current_lot.source_transaction_id,
-                        reason=reason_str,
-                        created_at=datetime.now(timezone.utc),
-                    )
-                    db.add(ep)
-                    endpoints_created.append(ep)
-                    continue
-
-                # Process eligible outgoing transactions
-                for out_tx in eligible_txs:
-                    if current_lot.remaining_amount <= Decimal("0.00"):
-                        break
-
-                    # Check for cycle in this branch path
-                    receiver_id = out_tx.receiver_account_id
-                    is_cycle_hop = receiver_id in path
-
-                    # Calculate attributed portion under policy
-                    allocated = ProvenanceEngine.calculate_allocation(
-                        lot=current_lot,
-                        transaction=out_tx,
-                        account_balance=curr_acc.current_balance,
-                        policy=policy,
-                    )
-
-                    if allocated <= Decimal("0.00"):
-                        continue
-
-                    visited_tx_ids.add(out_tx.id)
-
-                    # Split parent lot into child lot
-                    child_lot = ProvenanceEngine.split_lot(
-                        db=db,
-                        parent_lot=current_lot,
-                        allocation_amount=allocated,
-                        destination_account_id=receiver_id,
-                        transaction=out_tx,
-                    )
-
-                    discovered_account_ids.add(receiver_id)
-                    account_attributed[receiver_id] = quantize_amount(
-                        account_attributed.get(receiver_id, Decimal("0.00")) + allocated
-                    )
-                    account_hops[receiver_id] = max(account_hops.get(receiver_id, 0), child_lot.hop_count)
-
-                    receiver_acc = accounts_by_id.get(receiver_id)
-                    receiver_bank = receiver_acc.bank if receiver_acc else None
-
-                    # Check for Terminal Endpoints
-                    is_endpoint = False
-                    ep_cat = None
-                    ep_reason = ""
-
-                    # Endpoint Check 1: ATM Withdrawal
-                    if out_tx.channel == PaymentChannel.ATM or "ATM" in (out_tx.description or "").upper():
-                        is_endpoint = True
-                        ep_cat = EndpointCategory.ATM_WITHDRAWAL
-                        ep_reason = f"Cash withdrawal observed via ATM channel ({out_tx.payment_reference or 'Terminal'}). Account trail ends at cash out."
-
-                    # Endpoint Check 2: Merchant Payment
-                    elif (
-                        receiver_acc
-                        and receiver_acc.account_type == AccountType.MERCHANT
-                        or out_tx.channel == PaymentChannel.MERCHANT_POS
-                    ):
-                        is_endpoint = True
-                        ep_cat = EndpointCategory.MERCHANT_PAYMENT
-                        ep_reason = "Payment settled with verified commercial merchant. Not assumed criminal."
-
-                    # Endpoint Check 3: Non-participating External Bank
-                    elif receiver_bank and not receiver_bank.is_participating:
-                        is_endpoint = True
-                        ep_cat = EndpointCategory.EXTERNAL_BANK
-                        ep_reason = f"Funds transferred to non-participating institution ({receiver_bank.name}). External network boundary reached."
-
-                    # Endpoint Check 4: Prepaid / Wallet
-                    elif receiver_acc and receiver_acc.account_type == AccountType.WALLET:
-                        is_endpoint = True
-                        ep_cat = EndpointCategory.WALLET_TRANSFER
-                        ep_reason = "Prepaid wallet load observed. Wallet provider records required for further tracking."
-
-                    # Endpoint Check 5: Cycle termination
-                    elif is_cycle_hop:
-                        is_endpoint = True
-                        ep_cat = EndpointCategory.NO_FURTHER_RECORD
-                        ep_reason = f"Circular flow detected returning to previously visited account {receiver_acc.pseudo_id if receiver_acc else 'N/A'}. Traversal stopped to prevent infinite loop."
-
-                    if is_endpoint:
-                        ep = EndpointObservation(
-                            trace_run_id=trace_run.id,
-                            lot_id=child_lot.id,
-                            account_id=receiver_id,
-                            category=ep_cat,
-                            attributed_amount=allocated,
-                            last_transaction_id=out_tx.id,
-                            reason=ep_reason,
-                            created_at=datetime.now(timezone.utc),
-                        )
-                        db.add(ep)
-                        endpoints_created.append(ep)
-                    else:
-                        # Continue tracing downstream
-                        queue.append((child_lot, out_tx.timestamp, path + [receiver_id]))
-
-                # If parent lot still has remaining unspent balance after evaluating all outgoing transactions
-                if current_lot.remaining_amount > Decimal("0.00"):
-                    ep = EndpointObservation(
-                        trace_run_id=trace_run.id,
-                        lot_id=current_lot.id,
-                        account_id=current_lot.current_account_id,
-                        category=EndpointCategory.RETAINED_BALANCE,
-                        attributed_amount=current_lot.remaining_amount,
-                        last_transaction_id=current_lot.source_transaction_id,
-                        reason="Residual attributed funds retained in account balance.",
-                        created_at=datetime.now(timezone.utc),
-                    )
-                    db.add(ep)
-                    endpoints_created.append(ep)
-
-            # 4. Perform Account Assessments for all discovered accounts
-            assessments_to_persist = []
-            cycle_pseudo_paths = cycles  # e.g. [["PSEUDO-A", "PSEUDO-B", "PSEUDO-C"]]
-
-            for acc_id in discovered_account_ids:
-                acc = accounts_by_id.get(acc_id)
-                if not acc:
-                    continue
-
-                is_seed = (acc_id == seed_sender_id)
-                attr_amt = account_attributed.get(acc_id, Decimal("0.00"))
-                hop = account_hops.get(acc_id, 0)
-                is_cross = (acc.bank_id != seed_tx.sender_bank_id)
-
-                assessment_data = AssessmentService.assess_account(
-                    account=acc,
-                    attributed_amount=attr_amt,
-                    all_transactions=all_txs,
-                    is_seed_account=is_seed,
-                    hop_count=hop,
-                    is_cross_bank=is_cross,
-                    cycle_paths=cycle_pseudo_paths,
+            # 3. Conservation: the leaves hold exactly the origin amount.
+            total_attributed = quantize_amount(
+                sum((ep.attributed_amount for ep in endpoints), Decimal("0.00"))
+            )
+            if total_attributed != quantize_amount(origin.origin_amount):
+                raise InvariantViolationError(
+                    f"Endpoints hold {total_attributed}, origin amount is {origin.origin_amount}."
                 )
-                assessment_data["account_id"] = acc.id
-                assessment_data["attributed_amount"] = attr_amt
-                assessments_to_persist.append(assessment_data)
 
-            AssessmentService.persist_assessments(db, trace_run, assessments_to_persist)
+            # 4. Assess every account the trace touched.
+            discovered = TraceEngine._assess_accounts(db, trace_run, origin, seed, result, source)
 
-            # 5. Finalize TraceRun stats
-            trace_run.total_attributed = quantize_amount(origin.origin_amount)
-            trace_run.total_endpoints = len(endpoints_created)
-            trace_run.total_accounts_discovered = len(discovered_account_ids)
+            # 5. Finalise.
+            trace_run.total_attributed = total_attributed
+            trace_run.total_endpoints = len(endpoints)
+            trace_run.total_accounts_discovered = len(discovered)
+            trace_run.cycles_detected = len(result.cycles)
+            trace_run.merkle_root = merkle_root
             trace_run.status = TraceStatus.COMPLETED
             trace_run.completed_at = datetime.now(timezone.utc)
-
-            # Update case status
             case.status = CaseStatus.TRACED
 
-            db.commit()
-            db.refresh(trace_run)
-
-            # Log audit event
             AuditService.log(
                 db=db,
                 actor=actor,
@@ -320,23 +148,220 @@ class TraceEngine:
                 target_type="trace_run",
                 target_id=str(trace_run.id),
                 details={
-                    "case_ref": case.case_ref,
-                    "origin_ref": origin.origin_ref,
+                    "case_ref": case_ref,
+                    "origin_ref": origin_ref,
                     "policy": policy.value,
-                    "endpoints_count": len(endpoints_created),
-                    "discovered_accounts": len(discovered_account_ids),
-                    "cycles_detected": trace_run.cycles_detected,
+                    "min_amount": str(min_amount),
+                    "endpoints_count": len(endpoints),
+                    "discovered_accounts": len(discovered),
+                    "cycles_detected": len(result.cycles),
+                    "merkle_root": merkle_root,
                 },
+                commit=False,
             )
-
+            db.commit()
             return trace_run
 
-        except Exception as e:
-            trace_run.status = TraceStatus.FAILED
-            trace_run.error_message = str(e)
-            trace_run.completed_at = datetime.now(timezone.utc)
+        except Exception as exc:
+            db.rollback()
+            failed = TraceRun(
+                **params,
+                status=TraceStatus.FAILED,
+                error_message=str(exc) or exc.__class__.__name__,
+                total_attributed=Decimal("0.00"),
+                total_endpoints=0,
+                total_accounts_discovered=0,
+                cycles_detected=0,
+                completed_at=datetime.now(timezone.utc),
+            )
+            db.add(failed)
+            AuditService.log(
+                db=db,
+                actor=actor,
+                action="TRACE_RUN_FAILED",
+                target_type="trace_run",
+                target_id=str(params["id"]),
+                details={"case_ref": case_ref, "origin_ref": origin_ref, "policy": policy.value},
+                result="FAILED",
+                reason=str(exc)[:500],
+                commit=False,
+            )
             db.commit()
             raise
+
+    @staticmethod
+    def _persist_blocks(
+        db: Session,
+        trace_run: TraceRun,
+        origin: Origin,
+        seed: LedgerEntry,
+        result: ReplayResult,
+        source: DbLedgerSource,
+        policy: AllocationPolicy,
+    ) -> Tuple[List[EndpointObservation], Optional[str]]:
+        """Write the replayed lot tree as hash-linked FundLot blocks and leaf endpoints."""
+        now = datetime.now(timezone.utc)
+        pseudo = lambda account_id: source.account(account_id).pseudo_id  # noqa: E731
+        seed_parent = bh.seed_hash(
+            origin_ref=origin.origin_ref,
+            seed_tx_ref=seed.ref,
+            from_pseudo=pseudo(seed.sender_id),
+            to_pseudo=pseudo(seed.receiver_id),
+            amount=origin.origin_amount,
+            ts=seed.ts,
+        )
+
+        rows: Dict[int, FundLot] = {}
+        endpoints: List[EndpointObservation] = []
+        for sim in result.lots:
+            parent = rows.get(sim.parent) if sim.parent is not None else None
+            parent_hash = parent.block_hash if parent is not None else seed_parent
+            amount = from_cents(sim.amount)
+            ref = _new_lot_ref()
+            moves = sim.kind in (KIND_SEED, KIND_TRANSFER)
+            block = bh.block_hash(
+                run_id=trace_run.id,
+                lot_ref=ref,
+                parent_hash=parent_hash,
+                tx=lot_chain.tx_label(sim.kind, sim.entry.ref if moves else None),
+                from_pseudo=pseudo(sim.entry.sender_id) if moves else None,
+                to_pseudo=pseudo(sim.account_id),
+                amount=amount,
+                hop=sim.hop,
+                ts=sim.arrival,
+                policy=policy.value,
+            )
+            row = FundLot(
+                id=uuid4(),
+                lot_ref=ref,
+                origin_id=origin.id,
+                parent_lot_id=parent.id if parent is not None else None,
+                trace_run_id=trace_run.id,
+                current_account_id=sim.account_id,
+                attributed_amount=amount,
+                # Leaves hold their funds; inner blocks passed everything to their children.
+                remaining_amount=amount if sim.is_leaf else Decimal("0.00"),
+                status=LotStatus.ACTIVE if sim.is_leaf else LotStatus.CONSUMED,
+                source_transaction_id=sim.entry.tx_id if moves else None,
+                hop_count=sim.hop,
+                lot_kind=sim.kind,
+                event_at=sim.arrival,
+                block_hash=block,
+                parent_hash=parent_hash,
+                created_at=now,
+            )
+            db.add(row)
+            rows[sim.key] = row
+
+            if sim.kind == KIND_SEED:
+                event_type, from_acc, desc = (
+                    LineageEventType.CREATED, None,
+                    f"Root block for origin {origin.origin_ref} via seed {seed.ref}",
+                )
+            elif sim.kind == KIND_TRANSFER:
+                event_type, from_acc, desc = (
+                    LineageEventType.SPLIT, sim.entry.sender_id,
+                    f"{amount} attributed from {parent.lot_ref} via {sim.entry.ref}",
+                )
+            else:
+                event_type, from_acc, desc = (
+                    LineageEventType.ENDPOINT_REACHED, None,
+                    f"{amount} of {parent.lot_ref} stops here ({sim.kind})",
+                )
+            db.add(LineageEvent(
+                lot_id=row.id,
+                event_type=event_type,
+                transaction_id=sim.entry.tx_id if moves else None,
+                amount=amount,
+                from_account_id=from_acc,
+                to_account_id=sim.account_id,
+                description=desc,
+                created_at=now,
+            ))
+
+            if sim.endpoint is not None:
+                ep = EndpointObservation(
+                    trace_run_id=trace_run.id,
+                    lot_id=row.id,
+                    account_id=sim.account_id,
+                    category=sim.endpoint.category,
+                    attributed_amount=amount,
+                    last_transaction_id=sim.endpoint.last_tx_id,
+                    reason=sim.endpoint.reason,
+                    created_at=now,
+                )
+                db.add(ep)
+                endpoints.append(ep)
+
+        leaves = [sim for sim in result.lots if sim.is_leaf]
+        if any(sim.endpoint is None for sim in leaves) or len(endpoints) != len(leaves):
+            raise InvariantViolationError("Every leaf block must be an endpoint and every endpoint a leaf.")
+
+        children = {sim.key: sim.children for sim in result.lots}
+        order = bh.leaf_order(
+            result.root.key, children,
+            amount_of=lambda k: result.lots[k].amount,
+            ref_of=lambda k: rows[k].lot_ref,
+        )
+        merkle_root = bh.merkle_root([rows[k].block_hash for k in order])
+        db.flush()
+        return endpoints, merkle_root
+
+    @staticmethod
+    def _assess_accounts(
+        db: Session,
+        trace_run: TraceRun,
+        origin: Origin,
+        seed: LedgerEntry,
+        result: ReplayResult,
+        source: DbLedgerSource,
+    ) -> Set[UUID]:
+        """Assess every account the trace touched, using only that account's transactions."""
+        attributed: Dict[UUID, int] = defaultdict(int)
+        stopped: Dict[UUID, int] = defaultdict(int)
+        hops: Dict[UUID, int] = {}
+        for sim in result.lots:
+            if sim.kind in (KIND_SEED, KIND_TRANSFER):
+                if sim.entry is not None and sim.entry.is_atm:
+                    continue  # cash leaving the account, not an inflow
+                attributed[sim.account_id] += sim.amount
+                hops[sim.account_id] = max(hops.get(sim.account_id, 0), sim.hop)
+            elif sim.kind in LEAF_KINDS:
+                stopped[sim.account_id] += sim.amount
+
+        discovered: Set[UUID] = {seed.sender_id, seed.receiver_id} | {sim.account_id for sim in result.lots}
+        cycle_paths = [[source.account(a).pseudo_id for a in path] for path in result.cycles]
+        seed_bank = source.account(seed.sender_id).bank_id
+        origin_cents = to_cents(origin.origin_amount)
+
+        accounts = db.query(Account).options(lazyload("*")).filter(Account.id.in_(discovered)).all()
+        assessments = []
+        for acc in accounts:
+            txs = (
+                db.query(Transaction)
+                .options(lazyload("*"))
+                .filter(or_(Transaction.sender_account_id == acc.id, Transaction.receiver_account_id == acc.id))
+                .all()
+            )
+            inflow = attributed.get(acc.id, 0)
+            retention = (stopped.get(acc.id, 0) / inflow) if inflow > 0 else None
+            data = AssessmentService.assess_account(
+                account=acc,
+                attributed_amount=from_cents(inflow),
+                all_transactions=txs,
+                is_seed_account=(acc.id == seed.sender_id),
+                hop_count=hops.get(acc.id, 0),
+                is_cross_bank=(acc.bank_id != seed_bank),
+                cycle_paths=cycle_paths,
+                retention_ratio=retention,
+            )
+            data["account_id"] = acc.id
+            data["attributed_amount"] = from_cents(inflow)
+            data["attributed_fraction"] = round(inflow / origin_cents, 6) if origin_cents else 0.0
+            assessments.append(data)
+
+        AssessmentService.persist_assessments(db, trace_run, assessments)
+        return discovered
 
     @staticmethod
     def get_graph_data(

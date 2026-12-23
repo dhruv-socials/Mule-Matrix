@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Numeric,
     String,
     Text,
@@ -40,6 +41,11 @@ class PaymentChannel(str, enum.Enum):
 
 class Transaction(Base):
     __tablename__ = "transactions"
+    # Per-account ledger reads during a trace (services/ledger_replay.py).
+    __table_args__ = (
+        Index("ix_tx_sender_ts", "sender_account_id", "timestamp"),
+        Index("ix_tx_receiver_ts", "receiver_account_id", "timestamp"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     transaction_ref: Mapped[str] = mapped_column(

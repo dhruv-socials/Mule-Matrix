@@ -29,8 +29,13 @@ class AssessmentService:
         hop_count: int = 0,
         is_cross_bank: bool = False,
         cycle_paths: List[List[str]] = None,
+        retention_ratio: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Compute deterministic, explainable assessment for an account."""
+        """Compute deterministic, explainable assessment for an account.
+
+        retention_ratio is the share of the account's traced inflow that stayed in it
+        (from the trace). Without it the old assumption applies (0.10 past the first hop).
+        """
         # Rule 1: Special classification for merchants
         if account.account_type == AccountType.MERCHANT:
             return {
@@ -79,7 +84,9 @@ class AssessmentService:
             all_transactions=all_transactions,
             hop_count=hop_count,
             is_cross_bank=is_cross_bank,
-            retention_ratio=0.10 if hop_count >= 1 else 1.0,
+            retention_ratio=(
+                retention_ratio if retention_ratio is not None else (0.10 if hop_count >= 1 else 1.0)
+            ),
             cycle_paths=cycle_paths,
         )
         behavioral_score = eval_result["behavioral_score"]
@@ -207,5 +214,5 @@ class AssessmentService:
             db.add(rec)
             records.append(rec)
 
-        db.commit()
+        db.flush()  # the trace engine commits the whole run once
         return records

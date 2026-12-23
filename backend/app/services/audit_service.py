@@ -19,8 +19,12 @@ class AuditService:
         result: str = "SUCCESS",
         reason: Optional[str] = None,
         ip_address: Optional[str] = None,
+        commit: bool = True,
     ) -> AuditEvent:
-        """Create and persist an audit event."""
+        """Create and persist an audit event.
+
+        With commit=False the event only flushes, so it lands in the caller's transaction.
+        """
         event = AuditEvent(
             actor=actor,
             action=action,
@@ -33,6 +37,9 @@ class AuditService:
             ip_address=ip_address,
         )
         db.add(event)
+        if not commit:
+            db.flush()
+            return event
         db.commit()
         db.refresh(event)
         return event
