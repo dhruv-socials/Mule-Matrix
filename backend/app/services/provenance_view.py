@@ -30,6 +30,13 @@ from app.services.timeutil import as_utc
 
 ZERO = Decimal("0.00")
 MOVE_KINDS = ("SEED", "TRANSFER")
+STOP_BY_CATEGORY = {
+    EndpointCategory.ATM_WITHDRAWAL: "OFFRAMP_ATM",
+    EndpointCategory.MERCHANT_PAYMENT: "OFFRAMP_MERCHANT",
+    EndpointCategory.WALLET_TRANSFER: "OFFRAMP_CRYPTO",
+    EndpointCategory.CROSS_BORDER: "OFFRAMP_CRYPTO",
+    EndpointCategory.EXTERNAL_BANK: "EXTERNAL_BANK",
+}
 
 
 @dataclass(frozen=True)
@@ -123,10 +130,15 @@ class RunView:
         # Tree shape. Children in Merkle leaf order: amount desc, then lot_ref asc.
         self.children: Dict[UUID, List[FundLot]] = {}
         self.root: Optional[FundLot] = None
+        self.orphans: List[FundLot] = []
+        parentless = [lot for lot in self.lots if lot.parent_lot_id is None]
+        dangling = [lot for lot in self.lots if lot.parent_lot_id is not None and lot.parent_lot_id not in self.by_id]
+        candidates = sorted(parentless or dangling, key=lambda l: (l.hop_count or 0, l.lot_ref))
+        if candidates:
+            self.root = candidates[0]
+        self.orphans = [lot for lot in sorted(parentless + dangling, key=lambda l: l.lot_ref) if lot is not self.root]
         for lot in self.lots:
-            if lot.parent_lot_id is None or lot.parent_lot_id not in self.by_id:
-                self.root = lot
-            else:
+            if lot.parent_lot_id is not None and lot.parent_lot_id in self.by_id:
                 self.children.setdefault(lot.parent_lot_id, []).append(lot)
         for kids in self.children.values():
             kids.sort(key=lambda k: (-Decimal(k.attributed_amount), k.lot_ref))
@@ -212,16 +224,39 @@ class RunView:
 
     # ------------------------------------------------------------ holds
 
+    def account_layers(self) -> Dict[UUID, int]:
+        """Layer per account: 1 = the account that received directly from the victim."""
+        out: Dict[UUID, int] = {}
+        for lot in self.lots:
+            layer = (lot.hop_count or 0) + 1
+            if lot.current_account_id not in out or layer < out[lot.current_account_id]:
+                out[lot.current_account_id] = layer
+        return out
+
     def holds(self) -> List[Dict[str, Any]]:
-        """Freezable recommendations: retained taint capped by the account's current balance."""
+        """Freezable recommendations: retained taint capped by the account's current balance
+        and the reported amount (hold up to the traced amount only, never the whole account)."""
         retained: Dict[UUID, Decimal] = {}
         for ep in self.endpoints.values():
             if ep.category == EndpointCategory.RETAINED_BALANCE:
                 retained[ep.account_id] = retained.get(ep.account_id, ZERO) + Decimal(ep.attributed_amount)
+        layers = self.account_layers()
         rows = []
         for account_id, amount in retained.items():
             acc = self.accounts.get(account_id)
             balance = quantize_amount(acc.current_balance) if acc else ZERO
+            traced = quantize_amount(amount)
+            caps = [(traced, "traced_lots")]
+            if acc is not None:
+                caps.append((max(balance, ZERO), "balance"))
+            caps.append((self.origin_amount, "reported_amount"))
+            recommended, basis = caps[0]
+            for cap, name in caps[1:]:
+                if cap < recommended:
+                    recommended, basis = cap, name
+            recommended = quantize_amount(recommended)
+            over = acc is not None and balance > recommended
+            layer = layers.get(account_id)
             rows.append({
                 "account_id": account_id,
                 "pseudo_id": acc.pseudo_id if acc else str(account_id),
@@ -229,6 +264,17 @@ class RunView:
                 "amount_to_hold": quantize_amount(min(amount, max(balance, ZERO))),
                 "basis": "RETAINED_BALANCE",
                 "current_balance": balance,
+                "layer": layer,
+                "layer_label": f"L{layer}" if layer is not None else None,
+                "traced_tainted_amount": traced,
+                "recommended_hold": recommended,
+                "hold_cap_basis": basis,
+                "over_freeze": over,
+                "release_amount": quantize_amount(balance - recommended) if over else ZERO,
+                "rationale": (
+                    "Per the I4C CFCFRMS SOP, hold up to the traced amount only "
+                    f"({recommended}), not the whole account."
+                ),
             })
         rows.sort(key=lambda r: (-r["amount_to_hold"], r["pseudo_id"]))
         return rows
@@ -250,6 +296,26 @@ class RunView:
         return self._freezable
 
     # ------------------------------------------------------------ blocks
+
+    def stop_reason(self, lot: FundLot) -> Optional[str]:
+        """Why a leaf block ends the trail (None for inner blocks)."""
+        if not self.is_leaf(lot):
+            return None
+        if lot.lot_kind in ("CYCLE", "HOP_LIMIT"):
+            return lot.lot_kind
+        ep = self.endpoints.get(lot.id)
+        if ep is None:
+            return None
+        mapped = STOP_BY_CATEGORY.get(ep.category)
+        if mapped is not None:
+            return mapped
+        if ep.category == EndpointCategory.RETAINED_BALANCE:
+            floor = Decimal(self.run.min_amount) if self.run.min_amount is not None else ZERO
+            if floor > 0 and Decimal(lot.attributed_amount) < floor:
+                return "DE_MINIMIS"
+            return "RESIDUAL_IN_ACCOUNT"
+        return None
+
 
     def block(self, lot: FundLot, with_children: bool = True) -> Dict[str, Any]:
         tx = self.txs.get(lot.source_transaction_id) if lot.source_transaction_id else None
@@ -306,6 +372,12 @@ class RunView:
             "parent_hash": lot.parent_hash,
             "endpoint": endpoint,
         }
+        reason = self.stop_reason(lot)
+        out["stop_reason"] = reason
+        out["chain_status"] = (
+            None if not self.is_leaf(lot)
+            else ("documentary_chain_broken" if reason == "OFFRAMP_ATM" else "intact")
+        )
         if with_children:
             out["children"] = []
         return out
@@ -395,9 +467,32 @@ class RunView:
                 "reason": "Recomputed Merkle root does not match the stored root.",
             }
 
+        checks = [{
+            "name": "merkle_root",
+            "ok": merkle_ok,
+            "message": "Merkle root matches." if merkle_ok else "Recomputed Merkle root does not match the stored root.",
+        }]
+        if leaf is None:
+            reachable = {lot.id for lot in self.preorder()}
+            unreachable = [lot for lot in self.lots if lot.id not in reachable and lot not in self.orphans]
+            stray = self.orphans + unreachable
+            ok = not stray
+            message = (
+                "Every block is reachable from the single root."
+                if ok else
+                f"{len(self.orphans)} orphan block(s) with a missing or absent parent and "
+                f"{len(unreachable)} block(s) unreachable from the root: "
+                + ", ".join(lot.lot_ref for lot in stray[:10])
+                + ("..." if len(stray) > 10 else "")
+            )
+            checks.append({"name": "tree_integrity", "ok": ok, "message": message})
+            if not ok and first_broken is None:
+                first_broken = {"lot_id": stray[0].id, "lot_ref": stray[0].lot_ref, "reason": message}
+
         return {
             "run_id": self.run.id,
             "scope": "trail" if leaf is not None else "run",
+            "checks": checks,
             "verified": first_broken is None,
             "checked_blocks": len(blocks),
             "links": links,
@@ -407,6 +502,20 @@ class RunView:
         }
 
     # ------------------------------------------------------------ aggregates
+
+    def buckets(self) -> Dict[str, Any]:
+        """Seed amount split by what stopped each leaf block; check_ok when the buckets sum to it exactly."""
+        names = {
+            "RESIDUAL_IN_ACCOUNT": "residual", "OFFRAMP_ATM": "cashed_out", "OFFRAMP_MERCHANT": "merchant",
+            "OFFRAMP_CRYPTO": "crypto", "EXTERNAL_BANK": "external_bank", "DE_MINIMIS": "dissipated",
+            "HOP_LIMIT": "dissipated", "CYCLE": "dissipated",
+        }
+        totals = {n: ZERO for n in ("residual", "cashed_out", "merchant", "crypto", "external_bank", "dissipated", "unattributed")}
+        for lot in self.leaves():
+            totals[names.get(self.stop_reason(lot), "unattributed")] += Decimal(lot.attributed_amount)
+        totals = {k: quantize_amount(v) for k, v in totals.items()}
+        diff = quantize_amount(self.origin_amount - sum(totals.values(), ZERO))
+        return {"buckets": totals, "check_ok": diff == ZERO, "difference": diff}
 
     def exposure(self) -> List[Dict[str, Any]]:
         """Endpoint amounts by category. Direct: hop <= 1 (the seed receiver and its first

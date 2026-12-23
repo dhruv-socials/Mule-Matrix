@@ -1,5 +1,6 @@
 """Behavioral Screening API router — simulates upstream 5-typology mule screening."""
 
+from collections import defaultdict
 from typing import Any, Dict, List
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -18,6 +19,14 @@ def get_screening_candidates(db: Session = Depends(get_db)):
     """Run the 5 synthetic pattern typologies across accounts to surface candidates."""
     all_accounts = db.query(Account).all()
     all_txs = db.query(Transaction).all()
+
+    txs_by_account: Dict[Any, List[Transaction]] = defaultdict(list)
+    for tx in all_txs:
+        if tx.status != TransactionStatus.POSTED:
+            continue
+        txs_by_account[tx.sender_account_id].append(tx)
+        if tx.receiver_account_id != tx.sender_account_id:
+            txs_by_account[tx.receiver_account_id].append(tx)
 
     G = GraphEngine.build_transaction_graph(all_accounts, all_txs)
     cycles = GraphEngine.detect_cycles(G)
@@ -62,10 +71,8 @@ def get_screening_candidates(db: Session = Depends(get_db)):
                     "receiver_pseudo_id": tx.receiver_account.pseudo_id if tx.receiver_account else "N/A",
                     "channel": tx.channel.value,
                 }
-                for tx in all_txs
-                if (tx.receiver_account_id == acc.id or tx.sender_account_id == acc.id)
-                and tx.status == TransactionStatus.POSTED
-            ][:5]
+                for tx in txs_by_account.get(acc.id, [])[:5]
+            ]
 
             candidates.append({
                 "account_id": str(acc.id),

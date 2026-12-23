@@ -16,7 +16,10 @@ from app.models.assessment import AccountAssessment, AssessmentCategory
 from app.models.fund_lot import FundLot
 from app.models.trace_run import TraceRun
 from app.models.transaction import Transaction, TransactionStatus
-from app.services.pattern_detector import PatternDetector
+from app.services.pattern_detector import RULES_VERSION, PatternDetector, score_breakdown
+
+
+_NO_BREAKDOWN = {"breakdown": [], "risk_points": 0, "band": "Low", "rules_version": RULES_VERSION}
 
 
 class AssessmentService:
@@ -54,6 +57,7 @@ class AssessmentService:
                     }
                 ],
                 "patterns_detected": [],
+                **_NO_BREAKDOWN,
                 "reason": "Merchant counterparty receiving consumer funds; not classified as a mule.",
             }
 
@@ -75,6 +79,7 @@ class AssessmentService:
                     }
                 ],
                 "patterns_detected": [],
+                **_NO_BREAKDOWN,
                 "reason": "Seed account where the reported transfer originated.",
             }
 
@@ -165,6 +170,20 @@ class AssessmentService:
             "score": fund_score,
         })
 
+        breakdown = eval_result["breakdown"]
+        scoring = score_breakdown(breakdown)
+        if breakdown:
+            evidence_items.append({
+                "dimension": "RULE_BREAKDOWN",
+                "summary": (
+                    f"{scoring['risk_points']} risk points ({scoring['band']}) from {len(breakdown)} "
+                    f"indicator(s) under {RULES_VERSION}; no single indicator is proof."
+                ),
+                "score": scoring["risk_points"],
+                "rules_version": RULES_VERSION,
+                "breakdown": breakdown,
+            })
+
         # Category determination
         if composite_score >= 0.55 and (len(patterns_detected) > 0 or temporal_score >= 0.60):
             category = AssessmentCategory.LIKELY_MULE
@@ -186,6 +205,8 @@ class AssessmentService:
             "relationship_score": round(relationship_score, 4),
             "evidence": evidence_items,
             "patterns_detected": patterns_detected,
+            "breakdown": breakdown,
+            **scoring,
             "reason": reason,
         }
 

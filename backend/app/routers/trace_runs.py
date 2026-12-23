@@ -68,7 +68,13 @@ def run_summary(run: TraceRun) -> Dict:
 def reconciliation_summary(db: Session, origin: Origin, run: Optional[TraceRun]) -> ReconciliationSummary:
     """ReconciliationSummary for one run of an origin (or the untraced root with no run)."""
     recon = ProvenanceEngine.reconcile_origin(db, origin, trace_run_id=run.id if run else None)
+    extra: Dict = {}
+    if run is not None:
+        view = RunView(db, run)
+        if view.root is not None:
+            extra = view.buckets()
     return ReconciliationSummary(
+        **extra,
         origin_amount=recon["origin_amount"],
         total_allocated=recon["total_accounted"],
         total_retained=recon["retained_balance"],
@@ -301,6 +307,23 @@ def compare_trace_policies(
         for r in db.query(TraceRun).options(lazyload("*")).filter(TraceRun.id.in_(run_ids)).all()
     }
     out_runs = []
+    rows_out = []
+    floor = ceiling = ZERO
+    for cat in categories:
+        amts = {p.value: quantize_amount(amounts[rid].get(cat, ZERO)) for p, rid in zip(policies, run_ids)}
+        lo = min(amts.values())
+        hi = max(amts.values())
+        rows_out.append({
+            "category": cat.value,
+            "amounts": amts,
+            "min": lo,
+            "max": hi,
+            "spread": quantize_amount(hi - lo),
+            "conservative_policy": next(p for p, v in amts.items() if v == lo),
+            "sensitivity": str(((hi - lo) / hi).quantize(Decimal("0.0001"))) if hi > 0 else "0.0000",
+        })
+        floor += lo
+        ceiling += hi
     for policy, rid in zip(policies, run_ids):
         per_run = amounts[rid]
         out_runs.append({
@@ -322,4 +345,10 @@ def compare_trace_policies(
         target_id=str(case_id),
         details={"runs": {r["policy"].value: str(r["run_id"]) for r in out_runs}},
     )
-    return {"runs": out_runs, "categories": [cat.value for cat in categories]}
+    return {
+        "runs": out_runs,
+        "categories": [cat.value for cat in categories],
+        "rows": rows_out,
+        "floor": quantize_amount(floor),
+        "ceiling": quantize_amount(ceiling),
+    }

@@ -187,9 +187,13 @@ def leaf_order(
         return (-Decimal(str(amount_of(node))), ref_of(node))
 
     leaves: List[Hashable] = []
+    seen = set()
     stack = [root]
     while stack:
         node = stack.pop()
+        if node in seen:
+            raise ValueError("Cyclic children map: a lot was reached twice.")
+        seen.add(node)
         kids = list(children.get(node, ()))
         if not kids:
             leaves.append(node)

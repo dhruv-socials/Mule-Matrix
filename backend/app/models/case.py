@@ -40,6 +40,17 @@ class Case(Base):
         onupdate=lambda: datetime.now(timezone.utc),
     )
 
+    suspicion_formed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    principal_officer: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    str_decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    str_decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    str_filed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    fiu_ack_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     origins = relationship("Origin", back_populates="case", lazy="selectin")
     trace_runs = relationship("TraceRun", back_populates="case", lazy="selectin")
     identity_requests = relationship(

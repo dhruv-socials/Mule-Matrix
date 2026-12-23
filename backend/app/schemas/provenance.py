@@ -5,7 +5,7 @@ Amounts are Decimal (quantized to 0.01) and cross the API as decimal strings.
 
 from datetime import datetime
 from decimal import Decimal
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -74,6 +74,13 @@ class BlockBase(BaseModel):
     block_hash: Optional[str] = None
     parent_hash: Optional[str] = None
     endpoint: Optional[BlockEndpoint] = None
+    stop_reason: Optional[
+        Literal[
+            "OFFRAMP_ATM", "OFFRAMP_MERCHANT", "OFFRAMP_CRYPTO", "EXTERNAL_BANK",
+            "RESIDUAL_IN_ACCOUNT", "HOP_LIMIT", "CYCLE", "DE_MINIMIS",
+        ]
+    ] = None
+    chain_status: Optional[Literal["intact", "documentary_chain_broken"]] = None
 
 
 class Block(BlockBase):
@@ -127,7 +134,14 @@ class BrokenBlock(BaseModel):
     reason: str
 
 
+class VerifyCheck(BaseModel):
+    name: str
+    ok: bool
+    message: str
+
+
 class VerifyResponse(BaseModel):
+    checks: List[VerifyCheck] = Field(default_factory=list)
     run_id: UUID
     scope: Literal["trail", "run"]
     verified: bool
@@ -172,6 +186,14 @@ class HoldRecommendation(BaseModel):
     amount_to_hold: Decimal
     basis: Literal["RETAINED_BALANCE"] = "RETAINED_BALANCE"
     current_balance: Decimal
+    layer: Optional[int] = None
+    layer_label: Optional[str] = None
+    traced_tainted_amount: Optional[Decimal] = None
+    recommended_hold: Optional[Decimal] = None
+    hold_cap_basis: Optional[Literal["traced_lots", "balance", "reported_amount"]] = None
+    over_freeze: Optional[bool] = None
+    release_amount: Optional[Decimal] = None
+    rationale: Optional[str] = None
 
 
 class TraceCompareRequest(BaseModel):
@@ -195,9 +217,22 @@ class CompareRun(BaseModel):
     total: Decimal
 
 
+class CategoryComparison(BaseModel):
+    category: str
+    amounts: Dict[str, Decimal]
+    min: Decimal
+    max: Decimal
+    spread: Decimal
+    conservative_policy: str
+    sensitivity: str
+
+
 class TraceCompareResponse(BaseModel):
     runs: List[CompareRun]
     categories: List[str]
+    rows: List[CategoryComparison] = Field(default_factory=list)
+    floor: Optional[Decimal] = None
+    ceiling: Optional[Decimal] = None
 
 
 class TamperRequest(BaseModel):

@@ -13,9 +13,12 @@ Codes:
     MM-CYCLE   round-tripping: funds return to an earlier account on the path (PATTERN_5)
     MM-DWELL   funds forwarded within N minutes of receipt (PATTERN_6)
     MM-NEWACC  account opened shortly before it starts moving money (PATTERN_7)
+    MM-STRUCT  repeated credits just under a reporting/limit threshold (PATTERN_8)
+    MM-ROUND   mostly round-thousand credits or debits (PATTERN_9)
 
-One indicator on its own is not proof of mule activity (FATF); the assessment service
-combines them with fund attribution before it suggests a category.
+One indicator on its own is not proof of mule activity (FATF; FinCEN FIN-2020-A003): the
+assessment service weighs several indicators (RULES, rules-v1) and fund attribution before
+it suggests a category, and a band above High needs indicators from two distinct families.
 
 Ledger rules: only POSTED transactions count. An ATM withdrawal is recorded with the
 account as both sender and receiver; it is a debit only, never a credit, so a cash-out
@@ -37,6 +40,61 @@ FATF_CEF = (
     "FATF/INTERPOL/Egmont Group, Illicit Financial Flows from Cyber-Enabled Fraud (2023), "
     "Annex A money-mule indicators"
 )
+
+RULES_VERSION = "rules-v1"
+CALIBRATION_NOTE = "configurable default, calibrate on data"
+FAMILIES = ("flow", "behaviour", "linkage", "profile")
+BAND_CUTOFFS = ((75, "Critical"), (50, "High"), (25, "Medium"), (0, "Low"))
+STRUCT_THRESHOLDS = {
+    "PAN quoting": Decimal("50000"),
+    "UPI P2P daily": Decimal("100000"),
+    "CTR cash": Decimal("1000000"),
+}
+
+RULES: Dict[str, Dict[str, Any]] = {
+    "MM-PASS": {
+        "weight": 30, "family": "flow",
+        "thresholds": {"max_delay_hours": 24.0, "min_passthrough_ratio": 0.70},
+    },
+    "MM-FANIN": {
+        "weight": 15, "family": "flow",
+        "thresholds": {"min_counterparties": 3, "window_hours": 48.0},
+    },
+    "MM-FANOUT": {
+        "weight": 15, "family": "flow",
+        "thresholds": {"min_counterparties": 3, "window_hours": 48.0},
+    },
+    "MM-LAYER": {
+        "weight": 20, "family": "linkage",
+        "thresholds": {"min_hops": 2, "max_retention": 0.30},
+    },
+    "MM-CYCLE": {
+        "weight": 25, "family": "linkage",
+        "thresholds": {"min_cycles": 1},
+    },
+    "MM-DWELL": {
+        "weight": 20, "family": "behaviour",
+        "thresholds": {"max_dwell_minutes": 60.0, "min_forward_ratio": 0.50},
+    },
+    "MM-NEWACC": {
+        "weight": 10, "family": "profile",
+        "thresholds": {"max_age_days": 30, "min_inflow": Decimal("10000.00")},
+    },
+    "MM-STRUCT": {
+        "weight": 15, "family": "flow",
+        "thresholds": {
+            "min_credits": 3, "window_hours": 24.0,
+            "lower_fraction": Decimal("0.80"), "upper_fraction": Decimal("0.9999"),
+            "limits": STRUCT_THRESHOLDS,
+        },
+        "calibration": CALIBRATION_NOTE,
+    },
+    "MM-ROUND": {
+        "weight": 10, "family": "behaviour",
+        "thresholds": {"min_transactions": 4, "min_round_share": 0.60, "round_unit": Decimal("1000")},
+        "calibration": CALIBRATION_NOTE,
+    },
+}
 
 INDICATORS: Dict[str, Dict[str, str]] = {
     "MM-PASS": {
@@ -70,6 +128,20 @@ INDICATORS: Dict[str, Dict[str, str]] = {
         "label": "New account with high activity",
         "source": f"{FATF_CEF}: rapid activity soon after the account was opened",
     },
+    "MM-STRUCT": {
+        "label": "Threshold proximity (structuring)",
+        "source": (
+            "FinCEN FIN-2020-A003 / FATF structuring typology: repeated amounts just under a reporting "
+            f"or limit threshold ({CALIBRATION_NOTE})"
+        ),
+    },
+    "MM-ROUND": {
+        "label": "Round-amount transactions",
+        "source": (
+            f"{FATF_CEF}: transfers in round amounts rather than the varied amounts of ordinary "
+            f"payments ({CALIBRATION_NOTE})"
+        ),
+    },
 }
 
 PATTERN_CODES: Dict[str, str] = {
@@ -80,12 +152,75 @@ PATTERN_CODES: Dict[str, str] = {
     "PATTERN_5_CIRCULAR_FLOW": "MM-CYCLE",
     "PATTERN_6_SHORT_DWELL": "MM-DWELL",
     "PATTERN_7_NEW_ACCOUNT": "MM-NEWACC",
+    "PATTERN_8_STRUCTURING": "MM-STRUCT",
+    "PATTERN_9_ROUND_AMOUNTS": "MM-ROUND",
 }
 
 
-def make_indicator(code: str, evidence: Sequence[str]) -> Dict[str, Any]:
+def make_indicator(
+    code: str,
+    evidence: Sequence[str],
+    *,
+    points: Optional[int] = None,
+    family: Optional[str] = None,
+    observed: Optional[Any] = None,
+    threshold: Optional[Any] = None,
+    evidence_refs: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """An indicator object. points/family/observed/threshold/evidence_refs are optional and
+    only present when given; the stored trace indicators keep the four base keys."""
     meta = INDICATORS[code]
-    return {"code": code, "label": meta["label"], "source": meta["source"], "evidence": list(evidence)}
+    out: Dict[str, Any] = {"code": code, "label": meta["label"], "source": meta["source"], "evidence": list(evidence)}
+    extras = {
+        "points": points, "family": family, "observed": observed, "threshold": threshold,
+        "evidence_refs": list(evidence_refs) if evidence_refs is not None else None,
+    }
+    out.update({k: v for k, v in extras.items() if v is not None})
+    return out
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    return value
+
+
+def breakdown_item(
+    code: str,
+    observed: Any = None,
+    threshold: Any = None,
+    evidence_refs: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """One scoring row for a fired indicator: the rule's weight is the points it adds."""
+    rule = RULES[code]
+    return {
+        "code": code,
+        "label": INDICATORS[code]["label"],
+        "points": int(rule["weight"]),
+        "family": rule["family"],
+        "observed": _jsonable(observed),
+        "threshold": _jsonable(threshold if threshold is not None else rule["thresholds"]),
+        "evidence_refs": list(evidence_refs or []),
+    }
+
+
+def breakdown_from_indicators(indicators: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Scoring rows for stored indicators that carry no recorded breakdown (older runs)."""
+    return [breakdown_item(i["code"]) for i in indicators if i.get("code") in RULES]
+
+
+def score_breakdown(breakdown: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Sum of points capped at 100, and the band. The band cannot exceed High unless
+    indicators from at least two distinct families fired."""
+    points = min(100, sum(int(b["points"]) for b in breakdown))
+    band = next(name for cutoff, name in BAND_CUTOFFS if points >= cutoff)
+    if band == "Critical" and len({b["family"] for b in breakdown}) < 2:
+        band = "High"
+    return {"risk_points": points, "band": band, "rules_version": RULES_VERSION}
 
 
 def indicator_codes(patterns_detected: Optional[Sequence[Any]]) -> List[str]:
@@ -112,6 +247,7 @@ def indicator_objects(patterns_detected: Optional[Sequence[Any]]) -> List[Dict[s
                 "label": item.get("label") or INDICATORS.get(item["code"], {}).get("label", item["code"]),
                 "source": item.get("source") or INDICATORS.get(item["code"], {}).get("source", ""),
                 "evidence": [str(e) for e in item.get("evidence") or []],
+                **{k: item[k] for k in ("points", "family", "observed", "threshold", "evidence_refs") if k in item},
             })
         else:
             code = PATTERN_CODES.get(str(item))
@@ -194,6 +330,39 @@ def _refs(txs: Sequence[Transaction], limit: int = 6) -> str:
     return ", ".join(refs[:limit]) + (f" and {more} more" if more > 0 else "")
 
 
+def _rule_row(code: str, observed: Any, threshold: Any, refs: Sequence[str]) -> Dict[str, Any]:
+    """Scoring row for a detector result; used only when the detector fired."""
+    return breakdown_item(code, observed, threshold, list(dict.fromkeys(refs)))
+
+
+def allocate_debits(
+    incoming: Sequence[Transaction], outgoing: Sequence[Transaction], window: timedelta
+) -> Dict[UUID, List[Any]]:
+    """Allocate each debit's amount to the credits it can have forwarded, oldest credit first.
+
+    A debit at time t may serve a credit received at s with s <= t <= s + window. Each debit
+    is spent once and each credit absorbs at most its own amount, so the forwarded total per
+    credit never exceeds the credit. Returns credit id -> [(debit, allocated amount)] in
+    debit order, with non-zero allocations only.
+    """
+    room = {tx.id: tx.amount for tx in incoming}
+    out: Dict[UUID, List[Any]] = {}
+    for debit in outgoing:
+        left = debit.amount
+        when = as_utc(debit.timestamp)
+        for credit in incoming:
+            if left <= ZERO:
+                break
+            start = as_utc(credit.timestamp)
+            if credit.id == debit.id or not (start <= when <= start + window) or room[credit.id] <= ZERO:
+                continue
+            take = min(left, room[credit.id])
+            room[credit.id] -= take
+            left -= take
+            out.setdefault(credit.id, []).append((debit, take))
+    return out
+
+
 class PatternDetector:
     @staticmethod
     def detect_rapid_passthrough(
@@ -204,25 +373,23 @@ class PatternDetector:
     ) -> Dict[str, Any]:
         """MM-PASS: the account receives funds and pays out most of that amount shortly after.
 
-        Pass-through ratio = posted debits within max_delay_hours after a credit / credit.
+        Pass-through ratio = debit value allocated to the credit within max_delay_hours / credit,
+        where each debit is allocated to credits oldest first and never counted twice (<= 1.0).
         """
         incoming = credits(account.id, transactions)
         outgoing = debits(account.id, transactions)
 
-        matches, lines = [], []
+        allocation = allocate_debits(incoming, outgoing, timedelta(hours=max_delay_hours))
+        matches, lines, refs = [], [], []
         for in_tx in incoming:
-            start = as_utc(in_tx.timestamp)
-            window_end = start + timedelta(hours=max_delay_hours)
-            relevant_out = [
-                out_tx for out_tx in outgoing
-                if start <= as_utc(out_tx.timestamp) <= window_end and out_tx.id != in_tx.id
-            ]
-            if not relevant_out or in_tx.amount <= ZERO:
+            used = allocation.get(in_tx.id)
+            if not used or in_tx.amount <= ZERO:
                 continue
-            total_out = sum((tx.amount for tx in relevant_out), ZERO)
+            start = as_utc(in_tx.timestamp)
+            relevant_out = [d for d, _ in used]
+            total_out = sum((amt for _, amt in used), ZERO)
             ratio = float(total_out / in_tx.amount)
-            first_out = relevant_out[0]
-            delay = as_utc(first_out.timestamp) - start
+            delay = as_utc(relevant_out[0].timestamp) - start
             if ratio >= min_passthrough_ratio:
                 matches.append({
                     "incoming_tx_ref": in_tx.transaction_ref,
@@ -233,6 +400,7 @@ class PatternDetector:
                     "passthrough_ratio": round(ratio, 4),
                     "delay_minutes": round(delay.total_seconds() / 60.0, 1),
                 })
+                refs.extend([in_tx.transaction_ref] + [d.transaction_ref for d in relevant_out])
                 lines.append(
                     f"Credit {in_tx.transaction_ref} of {_money(in_tx.amount)} at {_when(start)}; "
                     f"debits of {_money(total_out)} ({ratio * 100:.1f}% of the credit) within {max_delay_hours:g} h, "
@@ -248,6 +416,7 @@ class PatternDetector:
             "score": min(1.0, 0.4 + 0.6 * max((m["passthrough_ratio"] for m in matches), default=0.0)) if detected else 0.0,
             "evidence": matches,
             "indicator": make_indicator("MM-PASS", lines) if detected else None,
+            "rule": _rule_row("MM-PASS", max((m["passthrough_ratio"] for m in matches), default=None), min_passthrough_ratio, refs),
             "lookalike_risk": account.account_type in [AccountType.MERCHANT, AccountType.CURRENT],
             "description": f"Account receives funds and forwards >= {min_passthrough_ratio:.0%} within {max_delay_hours:g} hours.",
         }
@@ -288,6 +457,7 @@ class PatternDetector:
                 "total_incoming_amount": float(total_in),
             },
             "indicator": make_indicator("MM-FANIN", lines) if detected else None,
+            "rule": _rule_row("MM-FANIN", len(senders), min_counterparties, [tx.transaction_ref for tx in group]),
             "lookalike_risk": account.account_type == AccountType.MERCHANT,
             "description": f"Account received incoming funds from {len(all_senders)} distinct counterparties.",
         }
@@ -328,6 +498,7 @@ class PatternDetector:
                 "total_outgoing_amount": float(total_out),
             },
             "indicator": make_indicator("MM-FANOUT", lines) if detected else None,
+            "rule": _rule_row("MM-FANOUT", len(receivers), min_counterparties, [tx.transaction_ref for tx in group]),
             "lookalike_risk": account.account_type == AccountType.CURRENT,  # e.g. payroll
             "description": f"Account distributed funds to {len(all_receivers)} distinct counterparties.",
         }
@@ -373,6 +544,7 @@ class PatternDetector:
                 "retention_source": retention_source if known else None,
             },
             "indicator": make_indicator("MM-LAYER", lines) if detected else None,
+            "rule": _rule_row("MM-LAYER", round(retention_ratio, 4) if known else None, max_retention, []),
             "lookalike_risk": False,
             "description": (
                 f"Intermediary in a {hop_count}-hop layering path with low retention ({round(retention_ratio * 100, 1)}%)."
@@ -404,6 +576,7 @@ class PatternDetector:
                 "cycle_count": len(relevant_cycles),
             },
             "indicator": make_indicator("MM-CYCLE", lines) if detected else None,
+            "rule": _rule_row("MM-CYCLE", len(relevant_cycles), 1, []),
             "lookalike_risk": False,
             "description": f"Account participates in {len(relevant_cycles)} circular flow cycle(s).",
         }
@@ -419,13 +592,15 @@ class PatternDetector:
         incoming = credits(account.id, transactions)
         outgoing = debits(account.id, transactions)
         window = timedelta(minutes=max_dwell_minutes)
-        matches, lines = [], []
+        allocation = allocate_debits(incoming, outgoing, window)
+        matches, lines, refs = [], [], []
         for in_tx in incoming:
-            start = as_utc(in_tx.timestamp)
-            quick = [tx for tx in outgoing if start <= as_utc(tx.timestamp) <= start + window]
-            if not quick or in_tx.amount <= ZERO:
+            used = allocation.get(in_tx.id)
+            if not used or in_tx.amount <= ZERO:
                 continue
-            forwarded = sum((tx.amount for tx in quick), ZERO)
+            start = as_utc(in_tx.timestamp)
+            quick = [d for d, _ in used]
+            forwarded = sum((amt for _, amt in used), ZERO)
             if forwarded < in_tx.amount * Decimal(str(min_forward_ratio)):
                 continue
             dwell = as_utc(quick[0].timestamp) - start
@@ -434,6 +609,7 @@ class PatternDetector:
                 "dwell_seconds": int(dwell.total_seconds()),
                 "forwarded_amount": str(forwarded.quantize(Decimal("0.01"))),
             })
+            refs.extend([in_tx.transaction_ref] + [d.transaction_ref for d in quick])
             cash = [tx for tx in quick if tx.channel == PaymentChannel.ATM]
             lines.append(
                 f"Credit {in_tx.transaction_ref} of {_money(in_tx.amount)}: first debit {quick[0].transaction_ref} "
@@ -453,6 +629,7 @@ class PatternDetector:
             "score": score,
             "evidence": {"matches": matches, "max_dwell_minutes": max_dwell_minutes, "min_dwell_seconds": min_dwell},
             "indicator": make_indicator("MM-DWELL", lines) if detected else None,
+            "rule": _rule_row("MM-DWELL", min_dwell, max_dwell_minutes * 60.0, refs),
             "lookalike_risk": account.account_type in [AccountType.MERCHANT, AccountType.CURRENT],
             "description": f"Funds forwarded within {max_dwell_minutes:g} minutes of receipt.",
         }
@@ -505,8 +682,117 @@ class PatternDetector:
                 "inflow_within_window": str(inflow.quantize(Decimal("0.01"))),
             },
             "indicator": make_indicator("MM-NEWACC", lines) if detected else None,
+            "rule": _rule_row(
+                "MM-NEWACC", age_days, max_age_days,
+                [first.transaction_ref] if detected else [],
+            ),
             "lookalike_risk": False,
             "description": f"Account opened within {max_age_days} days of heavy activity.",
+        }
+
+    @staticmethod
+    def detect_structuring(
+        account: Account,
+        transactions: List[Transaction],
+        min_credits: int = RULES["MM-STRUCT"]["thresholds"]["min_credits"],
+        window_hours: float = RULES["MM-STRUCT"]["thresholds"]["window_hours"],
+        thresholds: Optional[Dict[str, Decimal]] = None,
+    ) -> Dict[str, Any]:
+        """MM-STRUCT: at least min_credits credits within window_hours, each between 80% and
+        99.99% of a configured threshold (default thresholds are configurable, calibrate on data)."""
+        cfg = RULES["MM-STRUCT"]["thresholds"]
+        limits = thresholds or cfg["limits"]
+        incoming = credits(account.id, transactions)
+        window = timedelta(hours=window_hours)
+        best: List[Transaction] = []
+        best_name, best_limit = "", ZERO
+        for name, limit in limits.items():
+            low, high = limit * cfg["lower_fraction"], limit * cfg["upper_fraction"]
+            near = [tx for tx in incoming if low <= tx.amount <= high]
+            for i, first in enumerate(near):
+                end = as_utc(first.timestamp) + window
+                group = [tx for tx in near[i:] if as_utc(tx.timestamp) <= end]
+                if len(group) > len(best):
+                    best, best_name, best_limit = group, name, limit
+        detected = len(best) >= min_credits
+        lines = []
+        if detected:
+            for tx in best:
+                gap = best_limit - tx.amount
+                lines.append(
+                    f"Credit {tx.transaction_ref} of {_money(tx.amount)} at {_when(tx.timestamp)}: "
+                    f"{(tx.amount / best_limit * 100).quantize(Decimal('0.1'))}% of the {best_name} "
+                    f"threshold {_money(best_limit)}, {_money(gap)} below it"
+                )
+        return {
+            "pattern_id": "PATTERN_8_STRUCTURING",
+            "code": "MM-STRUCT",
+            "name": "Threshold proximity (structuring)",
+            "detected": detected,
+            "score": min(1.0, 0.5 + 0.1 * (len(best) - min_credits)) if detected else 0.0,
+            "evidence": {
+                "threshold_name": best_name or None,
+                "threshold": str(best_limit) if best else None,
+                "credits": [
+                    {"ref": tx.transaction_ref, "amount": str(tx.amount.quantize(Decimal("0.01"))), "distance_to_threshold": str((best_limit - tx.amount).quantize(Decimal("0.01")))}
+                    for tx in best
+                ] if detected else [],
+                "window_hours": window_hours,
+                "calibration": CALIBRATION_NOTE,
+            },
+            "indicator": make_indicator("MM-STRUCT", lines) if detected else None,
+            "rule": _rule_row(
+                "MM-STRUCT", len(best), {"min_credits": min_credits, "window_hours": window_hours,
+                                         best_name: str(best_limit)}, [tx.transaction_ref for tx in best],
+            ) if detected else None,
+            "lookalike_risk": account.account_type == AccountType.MERCHANT,
+            "description": f"{len(best)} credits within {window_hours:g} h just under the {best_name} threshold." if detected
+            else "No repeated credits just under a configured threshold.",
+        }
+
+    @staticmethod
+    def detect_round_amounts(
+        account: Account,
+        transactions: List[Transaction],
+        min_transactions: int = RULES["MM-ROUND"]["thresholds"]["min_transactions"],
+        min_round_share: float = RULES["MM-ROUND"]["thresholds"]["min_round_share"],
+    ) -> Dict[str, Any]:
+        """MM-ROUND: at least min_round_share of the account's credits (or debits) are exact
+        multiples of 1000, over at least min_transactions (configurable default)."""
+        unit = RULES["MM-ROUND"]["thresholds"]["round_unit"]
+        sides = {
+            "credits": credits(account.id, transactions),
+            "debits": [tx for tx in debits(account.id, transactions) if not _is_self(tx)],
+        }
+        hit = None
+        shares: Dict[str, Optional[float]] = {}
+        for side, txs in sides.items():
+            round_txs = [tx for tx in txs if tx.amount > ZERO and tx.amount % unit == ZERO]
+            share = len(round_txs) / len(txs) if txs else None
+            shares[side] = round(share, 4) if share is not None else None
+            if len(txs) >= min_transactions and share >= min_round_share:
+                if hit is None or share > hit[1]:
+                    hit = (side, share, txs, round_txs)
+        detected = hit is not None
+        lines, refs = [], []
+        if detected:
+            side, share, txs, round_txs = hit
+            refs = [tx.transaction_ref for tx in round_txs]
+            lines.append(
+                f"{len(round_txs)} of {len(txs)} {side} ({share * 100:.0f}%) are exact multiples of "
+                f"{_money(unit)} (minimum {min_transactions} transactions, {min_round_share:.0%} share): {_refs(round_txs)}"
+            )
+        return {
+            "pattern_id": "PATTERN_9_ROUND_AMOUNTS",
+            "code": "MM-ROUND",
+            "name": "Round-amount transactions",
+            "detected": detected,
+            "score": min(1.0, 0.3 + 0.2 * hit[1]) if detected else 0.0,
+            "evidence": {"round_share": shares, "min_transactions": min_transactions, "calibration": CALIBRATION_NOTE},
+            "indicator": make_indicator("MM-ROUND", lines) if detected else None,
+            "rule": _rule_row("MM-ROUND", round(hit[1], 4), min_round_share, refs) if detected else None,
+            "lookalike_risk": account.account_type in [AccountType.MERCHANT, AccountType.CURRENT],
+            "description": "Most transactions are exact multiples of 1000.",
         }
 
     @classmethod
@@ -537,8 +823,12 @@ class PatternDetector:
             cls.detect_circular_flow(account, cycle_paths),
             cls.detect_short_dwell(account, all_transactions),
             cls.detect_new_account(account, all_transactions),
+            cls.detect_structuring(account, all_transactions),
+            cls.detect_round_amounts(account, all_transactions),
         ]
         detected = [p for p in patterns if p["detected"]]
+
+        breakdown = [p["rule"] for p in detected]
 
         # Overall behavioral score is maximum pattern score
         behavioral_score = max((p["score"] for p in patterns), default=0.0)
@@ -550,4 +840,6 @@ class PatternDetector:
             "detected_pattern_ids": [p["pattern_id"] for p in detected],
             "indicator_codes": [p["code"] for p in detected],
             "indicators": [p["indicator"] for p in detected],
+            "breakdown": breakdown,
+            **score_breakdown(breakdown),
         }

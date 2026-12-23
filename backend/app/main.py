@@ -13,6 +13,7 @@ from app.routers import (
     audit,
     banks,
     cases,
+    exports,
     identity,
     reports,
     screening,
@@ -75,6 +76,7 @@ app.include_router(transactions.router, prefix="/api/transactions", tags=["Trans
 app.include_router(cases.router, prefix="/api/cases", tags=["Cases"])
 app.include_router(trace_runs.router, prefix="/api", tags=["Provenance"])
 app.include_router(reports.router, prefix="/api", tags=["Reports"])
+app.include_router(exports.router, prefix="/api", tags=["Exports"])
 app.include_router(simulator.router, prefix="/api/simulator", tags=["Simulator"])
 app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
 app.include_router(identity.router, prefix="/api/identity", tags=["Identity"])

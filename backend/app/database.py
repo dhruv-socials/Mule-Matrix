@@ -100,6 +100,14 @@ _LATE_COLUMNS = {
         "block_hash": ("VARCHAR(64)", "VARCHAR(64)"),
         "parent_hash": ("VARCHAR(64)", "VARCHAR(64)"),
     },
+    "cases": {
+        "suspicion_formed_at": ("DATETIME", "TIMESTAMP WITH TIME ZONE"),
+        "principal_officer": ("VARCHAR(128)", "VARCHAR(128)"),
+        "str_decision": ("VARCHAR(16)", "VARCHAR(16)"),
+        "str_decision_reason": ("TEXT", "TEXT"),
+        "str_filed_at": ("DATETIME", "TIMESTAMP WITH TIME ZONE"),
+        "fiu_ack_ref": ("VARCHAR(64)", "VARCHAR(64)"),
+    },
     "trace_runs": {
         "min_amount": ("NUMERIC(18, 2)", "NUMERIC(18, 2)"),
         "merkle_root": ("VARCHAR(64)", "VARCHAR(64)"),
@@ -111,6 +119,7 @@ _LATE_COLUMNS = {
 _LATE_INDEXES = {
     "ix_tx_sender_ts": ("transactions", "sender_account_id, timestamp"),
     "ix_tx_receiver_ts": ("transactions", "receiver_account_id, timestamp"),
+    "ix_fund_lots_trace_run_id": ("fund_lots", "trace_run_id"),
 }
 
 # Enum values added after the first release. SQLite stores enums as VARCHAR; PostgreSQL

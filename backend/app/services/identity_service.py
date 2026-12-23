@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from uuid import UUID
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
@@ -93,21 +94,30 @@ class IdentityService:
         if req.status != RequestStatus.PENDING:
             raise IdentityConflict(f"Request was already {req.status.value.lower()}.")
         # Separation of duties: the requester cannot approve their own request.
-        if reviewer == req.requested_by:
+        if reviewer.strip().casefold() == (req.requested_by or "").strip().casefold():
             raise IdentityForbidden("The requester cannot review their own request.")
         if status == RequestStatus.APPROVED and not disclosed_fields:
             raise IdentityConflict("An approval must list at least one field to disclose.")
 
-        req.status = status
-        req.reviewed_by = reviewer
-        req.review_notes = review_notes
-        req.reviewed_at = datetime.now(timezone.utc)
-
-        if status == RequestStatus.APPROVED:
-            req.disclosed_fields = list(dict.fromkeys(disclosed_fields))
-        else:
-            req.disclosed_fields = None
-
+        fields = list(dict.fromkeys(disclosed_fields)) if status == RequestStatus.APPROVED else None
+        result = db.execute(
+            update(IdentityRequest)
+            .where(
+                IdentityRequest.id == request_id,
+                IdentityRequest.status == RequestStatus.PENDING,
+            )
+            .values(
+                status=status,
+                reviewed_by=reviewer,
+                review_notes=review_notes,
+                reviewed_at=datetime.now(timezone.utc),
+                disclosed_fields=fields,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise IdentityConflict("Request was already reviewed.")
         db.commit()
         db.refresh(req)
 

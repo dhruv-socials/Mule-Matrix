@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session, lazyload
 
+from app.config import settings
 from app.database import Base, get_db, get_engine
 from app.models.account import Account
 from app.models.bank import Bank
@@ -23,6 +24,15 @@ from app.services.transaction_service import TransactionService
 from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
+
+
+def require_demo_reset_enabled() -> None:
+    """Block destructive demo endpoints on deployments that disable them."""
+    if not settings.allow_demo_reset:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo reset is disabled on this deployment",
+        )
 
 
 class SimulatorTransferRequest(BaseModel):
@@ -51,14 +61,14 @@ def get_simulator_status(db: Session = Depends(get_db)):
     }
 
 
-@router.post("/seed")
+@router.post("/seed", dependencies=[Depends(require_demo_reset_enabled)])
 def trigger_seed(db: Session = Depends(get_db)):
     """Seed the database with synthetic banking data if not already populated."""
     res = seed_database(db)
     return res
 
 
-@router.post("/reset")
+@router.post("/reset", dependencies=[Depends(require_demo_reset_enabled)])
 def reset_simulation(db: Session = Depends(get_db)):
     """Reset all tables and re-seed the standard demo dataset."""
     engine = get_engine()
@@ -141,7 +151,11 @@ def execute_simulated_transfer(
 TAMPER_DELTA = Decimal("1.00")
 
 
-@router.post("/tamper", response_model=TamperResponse)
+@router.post(
+    "/tamper",
+    response_model=TamperResponse,
+    dependencies=[Depends(require_demo_reset_enabled)],
+)
 def simulate_tamper(payload: TamperRequest, db: Session = Depends(get_db)):
     """Demo tool only: alter one stored fund lot block to show that verification catches it.
 

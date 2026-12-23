@@ -29,7 +29,10 @@ REPORT_SECTIONS = {
     "subject_accounts", "transactions", "transaction_summary", "fund_flow", "endpoints",
     "red_flag_indicators", "grounds_of_suspicion", "holds", "identity_disclosure",
 }
-PACK_FILES = ["manifest.json", "trail.json", "transactions.csv", "report.json", "certificate.txt"]
+PACK_FILES = [
+    "manifest.json", "trail.json", "transactions.csv", "report.json", "schedule.csv",
+    "certificate.txt", "certificate_part_a.txt", "certificate_part_b.txt", "hash_report.txt",
+]
 
 
 def _case(db: Session) -> Case:
@@ -116,10 +119,13 @@ def test_report_json_has_required_sections_and_no_identity(db: Session):
     narrative = gos["narrative"]
     assert "INR 1,00,000.00" in narrative and "LIFO" in narrative and "TX-SEED-001" in narrative
     assert "PSEUDO-MULE-02 at CITI: INR 5,000.00" in narrative
-    assert report["holds"] == [{
+    assert len(report["holds"]) == 1
+    hold = report["holds"][0]
+    assert {k: hold[k] for k in ("pseudo_id", "bank_code", "amount_to_hold", "basis", "current_balance")} == {
         "pseudo_id": "PSEUDO-MULE-02", "bank_code": "CITI", "amount_to_hold": "5000.00",
         "basis": "RETAINED_BALANCE", "current_balance": "5500.00",
-    }]
+    }
+    assert hold["recommended_hold"] == "5000.00" and hold["over_freeze"] is True and hold["release_amount"] == "500.00"
 
     events = _audit(db, "STR_DRAFT_GENERATED")
     assert events and events[-1].details["format"] == "json" and events[-1].target_id == str(run_id)

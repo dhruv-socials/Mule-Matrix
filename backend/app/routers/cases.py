@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from datetime import datetime, timezone
+
 from sqlalchemy.orm import Session, lazyload
 
 from app.database import get_db
@@ -19,7 +21,7 @@ from app.models.origin import Origin
 from app.models.trace_run import AllocationPolicy, TraceRun, TraceStatus
 from app.models.transaction import Transaction
 from app.schemas.assessment import AccountAssessmentResponse
-from app.schemas.case import CaseCreate, CaseResponse, CaseUpdate
+from app.schemas.case import CaseCreate, CaseResponse, CaseUpdate, StrDecisionUpdate, StrStatus
 from app.schemas.endpoint import EndpointObservationResponse
 from app.schemas.fund_lot import FundLotResponse, LineageEventResponse
 from app.schemas.origin import OriginResponse
@@ -28,6 +30,7 @@ from app.services.audit_service import AuditService
 from app.services.pattern_detector import indicator_codes, indicator_objects
 from app.services.provenance_engine import ProvenanceEngine, quantize_amount
 from app.services.trace_engine import TraceEngine
+from app.services.timeutil import add_working_days, as_utc, str_due_status
 from app.ws.connection_manager import manager as ws_manager
 
 router = APIRouter()
@@ -77,8 +80,25 @@ def _account_info(db: Session, account_ids) -> Dict[UUID, _AccInfo]:
     return {r[0]: _AccInfo(r[1], r[2], r[3], r[4]) for r in rows}
 
 
+def _str_block(case: Case) -> StrStatus:
+    formed = as_utc(case.suspicion_formed_at)
+    due = add_working_days(formed, 7) if formed else None
+    filed = as_utc(case.str_filed_at)
+    return StrStatus(
+        decision=case.str_decision or "PENDING",
+        reason=case.str_decision_reason,
+        suspicion_formed_at=formed,
+        str_due_at=due,
+        due_status=str_due_status(due, datetime.now(timezone.utc), filed),
+        principal_officer=case.principal_officer,
+        filed_at=filed,
+        fiu_ack_ref=case.fiu_ack_ref,
+    )
+
+
 def _to_case_response(case: Case) -> CaseResponse:
     return CaseResponse(
+        str_status=_str_block(case),
         id=case.id,
         case_ref=case.case_ref,
         title=case.title,
@@ -109,8 +129,8 @@ def _to_case_response(case: Case) -> CaseResponse:
 @router.get("", response_model=List[CaseResponse])
 def list_cases(
     status: Optional[CaseStatus] = None,
-    limit: int = 100,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
 ):
     """List investigation cases."""
@@ -182,6 +202,45 @@ def get_case(identifier: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Case not found.")
 
     return _to_case_response(case)
+
+
+@router.patch("/{case_id}/str-decision", response_model=StrStatus)
+def update_str_decision(case_id: UUID, payload: StrDecisionUpdate, db: Session = Depends(get_db)):
+    """Record the STR file / do-not-file decision (PML Rules r.8) with an audit entry."""
+    actor = payload.actor.strip()
+    if not actor:
+        raise HTTPException(status_code=422, detail="actor is required.")
+    reason = (payload.reason or "").strip()
+    if payload.decision == "NOT_FILE" and not reason:
+        raise HTTPException(status_code=422, detail="A reason is required when deciding not to file.")
+    case = db.query(Case).options(lazyload("*")).filter(Case.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found.")
+
+    before = case.str_decision or "PENDING"
+    case.str_decision = payload.decision
+    case.str_decision_reason = reason or None
+    if payload.suspicion_formed_at is not None:
+        case.suspicion_formed_at = payload.suspicion_formed_at
+    if payload.principal_officer is not None:
+        case.principal_officer = payload.principal_officer
+    if payload.filed_at is not None:
+        case.str_filed_at = payload.filed_at
+    if payload.fiu_ack_ref is not None:
+        case.fiu_ack_ref = payload.fiu_ack_ref
+    db.commit()
+    db.refresh(case)
+
+    AuditService.log(
+        db=db,
+        actor=actor,
+        action="STR_DECISION_RECORDED",
+        target_type="case",
+        target_id=str(case.id),
+        details={"from": before, "to": payload.decision, "case_ref": case.case_ref},
+        reason=reason or None,
+    )
+    return _str_block(case)
 
 
 @router.post("/{case_id}/trace", response_model=TraceRunResponse)

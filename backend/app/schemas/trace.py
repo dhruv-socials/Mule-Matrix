@@ -81,6 +81,16 @@ class GraphResponse(BaseModel):
     summary: Dict[str, Any]
 
 
+class ReconciliationBuckets(BaseModel):
+    residual: Decimal
+    cashed_out: Decimal
+    merchant: Decimal
+    crypto: Decimal
+    external_bank: Decimal
+    dissipated: Decimal
+    unattributed: Decimal
+
+
 class ReconciliationSummary(BaseModel):
     origin_amount: Decimal
     total_allocated: Decimal
@@ -92,3 +102,6 @@ class ReconciliationSummary(BaseModel):
     discrepancy: Decimal
     policy_used: AllocationPolicy
     details: List[Dict[str, Any]]
+    buckets: Optional[ReconciliationBuckets] = None
+    check_ok: Optional[bool] = None
+    difference: Optional[Decimal] = None

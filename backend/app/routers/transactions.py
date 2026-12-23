@@ -1,6 +1,6 @@
 """Transactions API router."""
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -45,8 +45,8 @@ def _to_tx_response(tx: Transaction) -> TransactionResponse:
 def list_transactions(
     account_pseudo_id: Optional[str] = None,
     status: Optional[TransactionStatus] = None,
-    limit: int = Query(100, le=500),
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
 ):
     """List transactions with optional filters."""

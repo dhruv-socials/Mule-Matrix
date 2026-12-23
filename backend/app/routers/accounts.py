@@ -1,6 +1,6 @@
 """Accounts API router — exposes pseudonymous account representations."""
 
-from typing import List, Optional
+from typing import Annotated, List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -32,8 +32,8 @@ def _to_account_response(acc: Account) -> AccountResponse:
 def list_accounts(
     bank_id: Optional[UUID] = None,
     account_type: Optional[AccountType] = None,
-    limit: int = 100,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
 ):
     """List pseudonymous accounts."""
