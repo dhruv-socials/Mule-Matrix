@@ -1,250 +1,128 @@
-# MULE MATRIX
+# Mule Matrix
 
-### CBDC-Inspired Fund Provenance & Cross-Bank Mule-Network Investigation System
+**Fund provenance and mule-network investigation for Indian cyber-fraud cases.**
 
-> **National Hackathon MVP Prototype**  
-> *Single Source of Truth: `Mule_Matrix_MVP_Build_Specification_v2.pdf`*
+Mule Matrix follows a reported fraud payment through the accounts it passes, splits and cashes out of, and turns that trail into evidence an investigator can act on: a verifiable money tree, freeze recommendations capped at the traced amount, a tracing schedule, and a draft STR.
 
----
-
-## 1. Executive Summary & Mission
-
-**Mule Matrix** is a privacy-conscious, CBDC-inspired fund provenance and cross-bank mule-network investigation platform. Using synthetic banking data across multiple simulated institutions, it enables financial fraud investigators to:
-1. Reconstruct the observable downstream movement of suspicious funds across accounts, banks, splits, and transaction chains.
-2. Track estimated suspicious value using a logical **fund-lot provenance overlay** inspired by CBDC unit-level tracking.
-3. Apply **time-respecting temporal graph traversal** to identify multi-hop intermediary mules that were not present in upstream alert feeds.
-4. Distinguish suspicious fund exposure from account culpability using **deterministic 5-dimensional evidence scoring**.
-5. Classify observable off-ramp endpoints (ATM withdrawals, commercial merchant settlements, external non-participating banks, retained balances) with explicit boundary reporting.
-6. Safeguard customer privacy with **pseudonymous investigation layers** and an audited, **bank-controlled identity resolution workflow**.
+> Prototype built on synthetic data. It does not connect to live banks, NPCI, I4C or FIU-IND systems.
 
 ---
 
-## 2. Core Architecture & Modules
+## What it does
 
-```
-                    ┌────────────────────────────────────────────────────────┐
-                    │               SIMULATED BANKING NETWORK               │
-                    │  APEX (State Apex) • BTRU (Bharat Trust) • CITI        │
-                    │  DELT (Delta Mercantile) • EAST (Eastern) • GLOB (Ext) │
-                    └──────────────────────────┬─────────────────────────────┘
-                                               │
-                                               ▼
-                    ┌────────────────────────────────────────────────────────┐
-                    │         5-TYPOLOGY SYNTHETIC SCREENING FEED           │
-                    │ 1. Rapid Pass-through  2. Fan-In  3. Fan-Out          │
-                    │ 4. Layering Chain     5. Circular Return Flow          │
-                    └──────────────────────────┬─────────────────────────────┘
-                                               │ (Seed Transaction Reported)
-                                               ▼
-┌──────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                    MULE MATRIX CORE                                          │
-│                                                                                              │
-│   ┌───────────────────────────┐   ┌───────────────────────────┐   ┌──────────────────────┐   │
-│   │   CBDC Provenance Engine  │   │   Temporal Graph Engine   │   │  Assessment Engine   │   │
-│   │  • Root & Child Fund Lots │   │  • NetworkX DiGraph       │   │ • 5 Evidence Scores  │   │
-│   │  • FIFO / Proportional    │   │  • Time-Respecting Edges  │   │ • Likely Mule vs     │   │
-│   │  • 100% Invariant Balance │   │  • Cycle Detection (T09)  │   │   Merchant vs Legit  │   │
-│   │  • Compensating Reversals │   │  • Off-Ramp Classifiers   │   │ • Non-Guilt Rules    │   │
-│   └─────────────┬─────────────┘   └─────────────┬─────────────┘   └──────────┬───────────┘   │
-│                 │                               │                            │               │
-│                 └───────────────────────┬───────┴────────────────────────────┘               │
-│                                         ▼                                                    │
-│                        REST API (FastAPI + Pydantic v2)                                      │
-└─────────────────────────────────────────┬────────────────────────────────────────────────────┘
-                                          │
-                   ┌──────────────────────┴──────────────────────┐
-                   ▼                                             ▼
-┌──────────────────────────────────────┐      ┌──────────────────────────────────────────────┐
-│  REACT INVESTIGATION DASHBOARD       │      │ BANK-CONTROLLED IDENTITY RESOLUTION          │
-│ • React Flow Node-Link Canvas        │      │ • Separate Bank Identity Store               │
-│ • Parent-Child Provenance Tree       │      │ • Investigator Submission (Statutory Ground) │
-│ • 5-Typology Screening Feed          │      │ • Compliance Reviewer Gate (Approve/Reject)  │
-│ • Chronological Velocity Timeline    │      │ • Least-Privilege Field Masking              │
-│ • Off-Ramp Endpoint Classifiers      │      │ • Tamper-Evident Audit Trail                 │
-└──────────────────────────────────────┘      └──────────────────────────────────────────────┘
-```
+### Trace the money
+- **Ledger-replay attribution.** Each account's ledger is replayed in time order and the tainted amount is attributed under one of four rules: **FIFO**, **LIFO**, **Proportional** (rateable) or **LIBR** (lowest intermediate balance).
+- **Hash-linked fund lots.** Every split of the money is a block whose SHA-256 hash covers its parent hash, transfer, amount, hop and time. Each trace run stores a **Merkle root** over its leaves.
+- **Verify.** Recomputes every hash and the Merkle root and names the first broken link. A built-in tamper demo shows a failed check.
+- **Stop reasons.** Every leaf says why tracing stopped: ATM cash-out, merchant, crypto/VASP, external bank, still in account, hop limit, cycle or below threshold.
+- **Reconciliation to the rupee.** Off-ramps, residual balances and dissipated amounts must add up to the seed amount exactly, and the UI says when they don't.
+
+### Act on it
+- **Freeze/hold recommendations** labelled by layer (L1 = received directly from the victim) and capped at the traced amount, with the release amount when a whole-account freeze would over-freeze (I4C NCRP / CFCFRMS SOP).
+- **CFCFRMS-style action list**: hold, trail update only, VASP hold request, cash withdrawn or merchant settlement, with a draft BNSS s.94/s.106 notice for each row.
+- **Policy comparison**: the same trace under all four rules, with min/max/spread per off-ramp and a defensible floor and ceiling.
+
+### Report it
+- **STR draft** (FIU-IND fields) as JSON and **goAML-style XML**, with a *Method and limitations* section that names the legal basis of the chosen rule (Clayton's Case, Barlow Clowes, Roscoe v Winder) and data-driven caveats.
+- **STR decision record**: when suspicion was formed, file or not file with a reason, and the 7-working-day due date (PML Rules r.8).
+- **Evidence pack** (zip): trail, transactions, report, tracing schedule, Bharatiya Sakshya Adhiniyam 2023 s.63 certificate Parts A and B (templates) and a SHA-256 hash report. Packs can be re-verified by uploading them.
+- **Tracing schedule** (CSV/JSON): one row per movement, keyed to UTR/RRN and block hash.
+
+### Spot mules
+- Red-flag indicators with codes: pass-through (MM-PASS), fan-in, fan-out, layering, cycle, dwell time, new account, structuring near reporting thresholds (MM-STRUCT) and round amounts (MM-ROUND).
+- **Explainable score** (`rules-v1`): points per indicator with the transactions behind them. A score cannot reach *Critical* on one family of indicators alone. Indicators are grounds for suspicion, not proof.
+- Merchants that receive tainted money are classified as merchants, not mules.
+
+### Protect identities
+- Investigators only see pseudonyms (`PSEUDO-…`). Real identity needs a request with a stated ground and a bank reviewer's approval (maker-checker, no self-approval, decisions are final), and only the approved fields are revealed.
+- Every trace, disclosure, report and export is written to the audit log.
 
 ---
 
-## 3. Technology Stack
+## Screens
 
-- **Backend**: Python 3.11+, FastAPI, SQLAlchemy 2 (mapped columns, UUID PKs, exact `NUMERIC(18,2)` via `Decimal`), NetworkX, Pydantic v2, Alembic, Pytest.
-- **Frontend**: React 18, Vite, TypeScript, Tailwind CSS, `@xyflow/react` (React Flow), Lucide React.
-- **Real-Time WebSocket Layer**: Multi-channel pub/sub (/ws/investigation/{case_id}, /ws/global, /ws/identity) for live trace streaming, transaction ticker, and instant identity disclosure.
-- **Database**: PostgreSQL 16 (production/docker) and SQLite (zero-config local runtime / test isolation).
-- **Deployment**: Docker Compose for local PostgreSQL.
+| Area | Screens |
+|---|---|
+| Work | Cases queue, Alerts |
+| Case | Summary, Flow graph, Provenance tree (left-to-right, click a leaf to follow and verify its trail), Timeline, Accounts, Report |
+| Governance | Disclosures, Audit log |
+| Sandbox | Simulator (fire transactions, reset demo, tamper demo) |
 
----
-
-## 4. Non-Negotiable Engineering Rules Enforced
-
-| Rule | Implementation Guarantee |
-| :--- | :--- |
-| **No Float Money** | Python `Decimal` and `Numeric(18,2)` with `ROUND_HALF_UP` used everywhere. |
-| **No Over-Allocation** | Invariant check raises `InvariantViolationError` if allocated amount exceeds remaining lot balance or transaction amount. |
-| **No Negative Lots** | Validated at lot creation and splitting. |
-| **Status Gating** | Only `POSTED` transactions transfer funds. `FAILED` and `PENDING` transactions do not affect lot attribution. |
-| **Separate Origins** | Each origin maintains its own dedicated tree of child lots. Merges never collapse origin identifiers. |
-| **Reversals** | Compensating reversal events append to lineage history without deleting prior transactions. |
-| **Merchant Safeguard** | Receiving suspicious funds does **not** make a merchant a mule. Merchants are classified as `MERCHANT` with low suspicion. |
-| **Identity Privacy** | Central APIs return only stable pseudonyms (`PSEUDO-XXXX`). Clear identity records require reviewer authorization. |
+Views are addressable by URL (`?view=&case=&run=&leaf=`).
 
 ---
 
-## 5. Quick Start & Local Execution
+## Stack
 
-### Prerequisites
-- Python 3.11+
-- Node.js v18+ and pnpm
+- **Backend:** Python 3.11+, FastAPI, SQLAlchemy 2, Pydantic v2, NetworkX. Money is `Decimal` / `NUMERIC(18,2)` throughout. SQLite by default, PostgreSQL via Docker.
+- **Frontend:** React 18, Vite, TypeScript, Tailwind CSS, React Flow (`@xyflow/react`), Lucide icons.
+- **Live updates:** WebSockets (`/ws/global`, `/ws/investigation/{case_id}`, `/ws/identity`).
 
-### Step 1: Clone and Configure Environment
+---
+
+## Run it locally
+
 ```bash
-git clone <repo_url> "Mule Matrix"
-cd "Mule Matrix"
-
-# Copy environment template
 cp .env.example .env
+
+# Backend: http://localhost:8000 (API docs at /docs)
+cd backend
+python -m venv .venv && .venv/Scripts/activate   # or: source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn app.main:app --port 8000 --reload
+
+# Frontend: http://localhost:5173
+cd ../frontend
+npm install
+npm run dev
 ```
 
-### Step 2: Run Backend
+On Windows, `start.bat` launches both. The demo database is seeded on first start with case `CASE-2026-001` and a ₹1,00,000 seed fraud payment.
+
+**Demo-only endpoints.** Simulator reset, seed and tamper are allowed by default. Set `ALLOW_DEMO_RESET=false` on any deployment that holds real data.
+
+### Tests
+
 ```bash
 cd backend
-
-# Install dependencies (if not already installed)
-pip install -r requirements.txt
-
-# Start FastAPI application
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+python -m pytest -q
 ```
-*API Swagger Documentation is available at: `http://localhost:8000/docs`*
 
-### Step 3: Run Frontend
-```bash
-cd ../frontend
-
-# Install frontend packages (using pnpm)
-pnpm install
-
-# Start Vite dev server
-pnpm run dev
-```
-*Dashboard will open at: `http://localhost:5173`*
+190 tests cover attribution maths, hashing and Merkle proofs, verify and tamper detection, reports and evidence packs, red flags, identity workflow and the API.
 
 ---
 
-## 6. Demo Roles & Credentials
+## Demo walkthrough
 
-Mule Matrix implements role-based access control directly in the navigation bar:
-
-| Role | Responsibilities | Controls Available |
-| :--- | :--- | :--- |
-| **Investigator** | Case analysis, graph exploration, executing traces, submitting identity requests. | Trace parameters, graph inspection, filter controls, "Request Authorized De-anonymisation". |
-| **Compliance Reviewer** | Bank-side authorization, reviewing justification, approving/rejecting disclosure, selecting permitted fields. | "Review & Approve / Reject" modal, least-privilege field toggles (`real_name`, `phone`, `account_no`). |
-
-*Switch between roles in 1 click using the role toggle in the top-right header.*
-
----
-
-## 7. Verification & Test Suite Execution
-
-All business rules, invariants, and endpoints are verified via Pytest:
-
-```bash
-# Run the complete test suite
-python -m pytest backend/tests -v
-```
-
-### Actual Test Results (21 of 21 Passed):
-```
-backend/tests/test_api.py::test_health_check_function PASSED             [  4%]
-backend/tests/test_api.py::test_list_banks_endpoint PASSED               [  9%]
-backend/tests/test_api.py::test_list_accounts_endpoint PASSED            [ 14%]
-backend/tests/test_api.py::test_case_lifecycle_endpoints PASSED          [ 19%]
-backend/tests/test_api.py::test_screening_candidates_endpoint PASSED     [ 23%]
-backend/tests/test_api.py::test_identity_workflow_endpoints PASSED       [ 28%]
-backend/tests/test_api.py::test_audit_events_endpoint PASSED             [ 33%]
-backend/tests/test_assessment.py::test_merchant_not_classified_as_mule PASSED [ 38%]
-backend/tests/test_assessment.py::test_mule_classified_as_likely_mule PASSED [ 42%]
-backend/tests/test_assessment.py::test_seed_account_classified_as_seed PASSED [ 47%]
-backend/tests/test_identity.py::test_identity_request_workflow PASSED    [ 52%]
-backend/tests/test_identity.py::test_identity_request_rejection PASSED   [ 57%]
-backend/tests/test_patterns.py::test_rapid_passthrough_detected_on_primary_mule PASSED [ 61%]
-backend/tests/test_patterns.py::test_fan_out_on_payroll_lookalike PASSED [ 66%]
-backend/tests/test_patterns.py::test_circular_flow_detected_on_cycle_nodes PASSED [ 71%]
-backend/tests/test_provenance.py::test_origin_and_initial_lot_creation PASSED [ 76%]
-backend/tests/test_provenance.py::test_lot_split_and_invariants PASSED   [ 80%]
-backend/tests/test_provenance.py::test_fifo_vs_proportional_allocation PASSED [ 85%]
-backend/tests/test_provenance.py::test_reversal_handling PASSED          [ 90%]
-backend/tests/test_trace.py::test_full_trace_execution PASSED            [ 95%]
-backend/tests/test_trace.py::test_cycles_detected_safely PASSED          [100%]
-
-============================= 21 passed in 24.30s =============================
-```
+1. **Cases**: open `CASE-2026-001`.
+2. **Provenance**: start a trace (FIFO by default). Click a leaf to see its trail, then **Verify trail**. Open **Off-ramps** for layer-wise holds and the CFCFRMS action list.
+3. **Compare** the four attribution rules and point out the defensible floor.
+4. **Simulator → Tamper**: change one fund lot, then verify again to see the broken link named.
+5. **Accounts**: open a mule account and show *Why this score*.
+6. **Disclosures**: request an identity as investigator, switch role to reviewer, approve selected fields.
+7. **Report**: record the STR decision, download the goAML-style XML and the evidence pack, then verify the pack.
 
 ---
 
-## 8. Hackathon Evaluator Demonstration Script
+## Roadmap
 
-Follow this step-by-step walkthrough to present the MVP to evaluators:
+Not done yet, in rough priority order:
 
-### Step 1: Overview & Preloaded Case
-1. Open `http://localhost:5173`. Point out the active status: **6 Banks Connected** (State Apex, Bharat Trust, City Union, Delta Mercantile, Eastern Cooperative, and Global Offshore).
-2. Point out the pre-created case: `CASE-2026-001` (*"Operation Falcon: Cross-Bank Fraud Mule Ring"*).
-3. Click **"Launch Preloaded Demo Case"**.
-
-### Step 2: Investigation Workspace & React Flow Graph
-1. Explain the graph layout:
-   - **Indigo Node**: `PSEUDO-VIC-01` (Victim seed account at Apex Bank).
-   - **Rose Nodes**: `PSEUDO-MULE-01`, `PSEUDO-MULE-02`, `PSEUDO-MULE-03` (Flagged as Likely Mules with high suspicion %).
-   - **Amber Node**: `PSEUDO-MERCH-01` (QuickMart Supermarket POS — commercial counterparty, NOT classified as mule!).
-   - **Green Node**: `PSEUDO-EXT-01` (Global Offshore Bank — external non-participating institution boundary).
-2. Click on `PSEUDO-MULE-01` node: Show the slide-out drawer displaying attributed value (₹1,00,000) and the 5 evidence score dimensions.
-3. Switch accounting policy from `FIFO` to `PROPORTIONAL` and click **"Execute Provenance Trace"** to demonstrate real-time recalculation.
-
-### Step 3: Fund Lineage & Exact Invariant Conservation
-1. Navigate to **"Fund Lineage & Provenance"** in the sidebar.
-2. Show the mathematical reconciliation card:
-   - **Origin Introduced**: ₹1,00,000.00
-   - **Terminal Off-ramps**: ₹95,000.00 (₹40k ATM + ₹35k Merchant + ₹20k External Bank)
-   - **Retained Balance**: ₹5,000.00 (in Mule-02)
-   - **Discrepancy**: **₹0.00 (100% Balanced)**.
-3. Show the parent-child split lot tree (`LOT-ROOT` → child split lots).
-
-### Step 4: 5 Synthetic Behavioral Typologies
-1. Navigate to **"5-Pattern Screening"**.
-2. Walk through the 5 typologies:
-   - *Rapid Pass-Through* (Mule-01 forwards 100% in 4 minutes).
-   - *Fan-In* (Fundraiser lookalike).
-   - *Fan-Out* (TechLogix Payroll lookalike).
-   - *Layering Chain* (Mule-01 → Mule-02 → Mule-03).
-   - *Circular Flow* (3-node cycle A→B→C→A detected safely).
-
-### Step 5: Authorized De-anonymisation & Reviewer Gate
-1. Navigate to **"Identity Resolution"** (or click "Request Authorized De-anonymisation" from a node).
-2. Fill in justification: *"Cyber Crime Complaint #401/2026 — freeze order requested."*
-3. Submit request. Note that status is **PENDING** and identity fields are locked.
-4. In the top navbar, switch role to **"Compliance Reviewer"**.
-5. Click **"Review & Approve / Reject"**:
-   - Check permitted fields: `real_name`, `phone`, `real_account_number`.
-   - Click **"Confirm Decision"**.
-6. Show the unlocked **Authorized Synthetic Identity Card**: *"Vikram Pratap Singh, Account #20034567890, Phone +91-98220-23456"*. Show that unapproved fields remain masked (least privilege).
-
-### Step 6: Case Dossier & Audit Log
-1. Navigate to **"Case Dossier & Audit"**.
-2. Show the executive summary, reconciliation table, and the immutable audit log recording every trace and disclosure action.
-3. Click **"Print / Export PDF Dossier"** to generate the exportable dossier.
+- [ ] **Real authentication and roles.** `requester` and `viewer` are currently self-asserted query parameters; anyone can claim to be a reviewer. Needs sign-in, server-side roles and per-case access.
+- [ ] **Browser walkthrough of the latest screens.** The newest UI (holds, CFCFRMS actions, method block, STR decision, evidence verifier, score breakdown) type-checks and builds but has not been reviewed in a browser.
+- [ ] **Legal review of templates.** The s.63 certificate parts and the goAML-style XML are templates and drafts; the XML is not validated against the FIU-IND FINnet 2.0 schema.
+- [ ] **Calibrate red-flag thresholds** (structuring limits, round-amount share, dwell windows) on real data; current values are configurable defaults.
+- [ ] **Code-split the frontend.** The production bundle is a single ~630 kB chunk.
+- [ ] **Small UI gaps:** the selected account is not kept in the URL; the case summary does not show the policy floor/ceiling unless a comparison has been run.
+- [ ] **Hash-chain the audit log**, so audit entries are tamper-evident like fund lots.
+- [ ] **Crypto off-ramp category.** VASP exits are inferred from wallet/cross-border transfers; a dedicated endpoint category would make this exact.
 
 ---
 
-## 9. Known Assumptions & Limitations (Section 17)
+## Limitations
 
-1. **Synthetic Data**: All account holders, bank names, balances, and payment events are generated synthetic test data. The system does not integrate with live RBI e₹, MuleHunter, or production core banking networks.
-2. **Decision Support**: Algorithmic suspicion scores provide evidence-based prioritization for human investigators, not an automated determination of legal guilt.
-3. **Accounting Conventions**: Under mixed balances, fund attribution reflects modeled estimates under declared FIFO or Proportional conventions, not physical tracking of currency notes.
-4. **Boundary Reporting**: Stopping at an external bank or cash withdrawal reflects available evidence boundaries; it does not assume funds cannot move beyond that point.
-
----
-
-## 10. License & Intellectual Property
-
-Built as a prototype for national hackathon evaluation. Inspired by RBI / CBDC provenance research and open financial crime typologies.
+- All people, banks, balances and payments are synthetic.
+- Scores and indicators support an investigator's judgement; they are not a finding of guilt.
+- Attribution in a mixed account is a legal/accounting convention, not physical tracking of notes. The report states which rule was used and what the others give.
+- Tracing stops at the evidence boundary (cash, external bank, merchant); money may move further.
+- Reports, notices and certificates are drafts for review, not legal advice.
