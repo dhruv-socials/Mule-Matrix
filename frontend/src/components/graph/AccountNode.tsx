@@ -1,79 +1,61 @@
 import React, { memo } from 'react';
-import { Handle, Position } from '@xyflow/react';
-import { ArrowDownToLine, Landmark, Wallet, Store } from 'lucide-react';
-import { GraphNodeData } from '../../types';
-import { categoryLabel, endpointLabel, inr } from '../ui';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import type { EndpointCategory, GraphNodeData } from '../../types';
+import { Badge, CategoryTag, Money, RiskBadge, categoryLabel, cn, toScore } from '../ui';
+import { NODE_WIDTH } from './layout';
 
-interface AccountNodeProps {
-  data: GraphNodeData;
-  selected?: boolean;
-}
+export type AccountNodeData = GraphNodeData & { hop: number; dimmed?: boolean } & Record<string, unknown>;
+export type AccountFlowNode = Node<AccountNodeData, 'accountNode'>;
 
-export const AccountNode = memo(({ data, selected }: AccountNodeProps) => {
-  const cat = data.assessment_category;
-  const isSeed = data.is_seed;
+const handleClass = '!h-2 !w-2 !min-w-0 !border-0 !bg-transparent';
 
-  let shell = 'bg-white border-neutral-300 text-black';
-  let inner = 'bg-neutral-100';
-  let sub = 'text-mute';
-  let tag = isSeed ? 'Seed account' : categoryLabel(cat);
-
-  if (isSeed) {
-    shell = 'bg-black border-black text-white';
-    inner = 'bg-white/10';
-    sub = 'text-neutral-400';
-  } else if (cat === 'LIKELY_MULE') {
-    shell = 'bg-flame-500 border-black text-black';
-    inner = 'bg-black/10';
-    sub = 'text-black/70';
-  } else if (cat === 'MERCHANT') {
-    shell = 'bg-white border-black border-dashed text-black';
-  }
-
-  const EndpointIcon =
-    data.endpoint_type === 'ATM_WITHDRAWAL'
-      ? ArrowDownToLine
-      : data.endpoint_type === 'EXTERNAL_BANK'
-      ? Landmark
-      : data.endpoint_type === 'WALLET_TRANSFER'
-      ? Wallet
-      : data.endpoint_type === 'MERCHANT_PAYMENT'
-      ? Store
-      : null;
-
+/** One account in the flow graph: bank, pseudonym, attributed amount, risk and off-ramp. */
+export const AccountNode = memo(({ data, selected }: NodeProps<AccountFlowNode>) => {
+  const seed = data.is_seed;
   return (
     <div
-      className={`w-[236px] rounded-xl border-2 p-3.5 transition-transform ${shell} ${
-        selected ? 'ring-4 ring-flame-500/40 scale-[1.03]' : ''
-      }`}
+      style={{ width: NODE_WIDTH }}
+      className={cn(
+        'rounded-card border bg-surface p-3 text-left transition-[border-color,box-shadow,opacity] duration-160 ease-out',
+        selected ? 'border-flame-600 shadow-row-selected ring-2 ring-flame-600' : seed ? 'border-n-900' : 'border-control',
+        data.dimmed && !selected && 'opacity-60'
+      )}
     >
-      <Handle type="target" position={Position.Left} />
+      <Handle type="target" position={Position.Left} className={handleClass} isConnectable={false} />
 
       <div className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold">{data.bank_code}</span>
-        <span className={`text-[13px] font-medium ${sub}`}>{tag}</span>
-      </div>
-
-      <div className="id mt-1.5 truncate">{data.pseudo_id}</div>
-
-      <div className={`mt-3 rounded-lg px-3 py-2 ${inner}`}>
-        <div className={`text-[13px] ${sub}`}>Attributed</div>
-        <div className="font-display text-[20px] font-medium leading-tight num">{inr(data.attributed_amount)}</div>
-        {cat === 'LIKELY_MULE' && (
-          <div className="text-[13px] font-medium mt-0.5">
-            {Math.round(data.confidence_score * 100)}% suspicion
-          </div>
+        <span className="text-meta font-medium text-ink-secondary">
+          {data.bank_code} <span className="font-normal text-ink-muted">· hop {data.hop}</span>
+        </span>
+        {seed ? (
+          <Badge tone="inverse" size="sm">
+            Seed account
+          </Badge>
+        ) : (
+          <span className="truncate text-meta text-ink-muted">{categoryLabel(data.assessment_category)}</span>
         )}
       </div>
 
-      {data.is_endpoint && (
-        <div className="mt-2.5 flex items-center gap-1.5 text-[13px] font-medium">
-          {EndpointIcon && <EndpointIcon className="w-4 h-4" />}
-          <span>{endpointLabel(data.endpoint_type || '')}</span>
+      <div className="id mt-1 truncate text-ink" title={data.pseudo_id}>
+        {data.pseudo_id}
+      </div>
+
+      <div className="mt-2 flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-meta text-ink-muted">Attributed</div>
+          <Money value={data.attributed_amount} digits={0} className="text-title font-medium text-ink" />
+        </div>
+        {!seed && <RiskBadge score={toScore(data.confidence_score)} size="sm" />}
+      </div>
+
+      {data.is_endpoint && data.endpoint_type && (
+        <div className="mt-2">
+          <CategoryTag category={data.endpoint_type as EndpointCategory} size="sm" />
         </div>
       )}
 
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Right} className={handleClass} isConnectable={false} />
     </div>
   );
 });
+AccountNode.displayName = 'AccountNode';

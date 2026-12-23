@@ -1,168 +1,201 @@
-import React, { useMemo, useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
-  ReactFlow,
-  MiniMap,
-  Controls,
   Background,
   BackgroundVariant,
-  useNodesState,
-  useEdgesState,
-  Node,
-  Edge,
+  Controls,
   MarkerType,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  useReactFlow,
+  type Edge,
+  type OnSelectionChangeParams,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import { AccountNode } from './AccountNode';
-import { NodeDetailsDrawer } from './NodeDetailsDrawer';
-import { GraphNodeData, GraphEdgeData } from '../../types';
-import { inr } from '../ui';
+import type { GraphEdgeData, GraphNodeData } from '../../types';
+import { categoryFill, color, inr, motion, prefersReducedMotion, toNumber } from '../ui';
+import { AccountNode, type AccountFlowNode } from './AccountNode';
+import { layoutByHop } from './layout';
+
+export type GraphSelection = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
 
 interface InvestigationGraphProps {
   nodesData: GraphNodeData[];
   edgesData: GraphEdgeData[];
-  onRequestIdentity: (pseudoId: string) => void;
+  selection: GraphSelection;
+  onSelect: (selection: GraphSelection) => void;
+  /** Accessible name of the canvas */
+  label: string;
 }
 
-// Must live outside the component so React Flow does not re-register it.
+// Outside the component so React Flow does not re-register it.
 const nodeTypes = { accountNode: AccountNode };
 
-function buildFlowData(nodesData: GraphNodeData[], edgesData: GraphEdgeData[]) {
-  if (!nodesData || nodesData.length === 0) {
-    return { flowNodes: [] as Node[], flowEdges: [] as Edge[] };
-  }
+type FlowEdge = Edge<GraphEdgeData & Record<string, unknown>>;
 
-  const seedNodes = nodesData.filter((n) => n.is_seed);
-  const endpoints = nodesData.filter((n) => n.is_endpoint && !n.is_seed);
-  const intermediaries = nodesData.filter((n) => !n.is_seed && !n.is_endpoint);
+function buildFlow(
+  nodesData: GraphNodeData[],
+  edgesData: GraphEdgeData[],
+  selection: GraphSelection
+): { nodes: AccountFlowNode[]; edges: FlowEdge[] } {
+  const { laid } = layoutByHop(nodesData, edgesData);
+  const byId = new Map(nodesData.map((n) => [n.id, n]));
 
-  const positions: Record<string, { x: number; y: number }> = {};
-
-  seedNodes.forEach((n, idx) => (positions[n.id] = { x: 40, y: 220 + idx * 220 }));
-
-  const primaryMules = intermediaries.filter((n) => n.pseudo_id.includes('MULE-01'));
-  primaryMules.forEach((n, idx) => (positions[n.id] = { x: 400, y: 220 + idx * 220 }));
-
-  const secondary = intermediaries.filter((n) => !n.pseudo_id.includes('MULE-01'));
-  secondary.forEach((n, idx) => (positions[n.id] = { x: 760, y: 80 + idx * 230 }));
-
-  endpoints.forEach((n, idx) => (positions[n.id] = { x: 1120, y: 20 + idx * 210 }));
-
-  let fallbackIdx = 0;
-  nodesData.forEach((n) => {
-    if (!positions[n.id]) {
-      positions[n.id] = { x: 550 + (fallbackIdx % 3) * 260, y: 420 + Math.floor(fallbackIdx / 3) * 220 };
-      fallbackIdx++;
+  // Edges touching the selected node, or the selected edge itself, are drawn as the selection
+  const selNode = selection?.kind === 'node' ? selection.id : null;
+  const selEdge = selection?.kind === 'edge' ? selection.id : null;
+  const related = new Set<string>();
+  if (selNode) {
+    related.add(selNode);
+    for (const e of edgesData) {
+      if (e.source === selNode) related.add(e.target);
+      if (e.target === selNode) related.add(e.source);
     }
-  });
+  }
+  if (selEdge) {
+    const e = edgesData.find((x) => x.id === selEdge);
+    if (e) {
+      related.add(e.source);
+      related.add(e.target);
+    }
+  }
+  const anySelection = !!(selNode || selEdge);
 
-  const flowNodes: Node[] = nodesData.map((node) => ({
+  const nodes: AccountFlowNode[] = laid.map(({ node, hop, x, y }) => ({
     id: node.id,
     type: 'accountNode',
-    position: positions[node.id] || { x: 300, y: 300 },
-    data: { ...node },
+    position: { x, y },
+    selected: node.id === selNode,
+    ariaLabel: `${node.is_seed ? 'Seed account' : 'Account'} ${node.pseudo_id}, ${node.bank_code}, hop ${hop}, ${inr(node.attributed_amount)} attributed`,
+    data: { ...node, hop, dimmed: anySelection && !related.has(node.id) },
   }));
 
-  const flowEdges: Edge[] = edgesData.map((edge) => {
-    const color = edge.is_reversal ? '#FF6A13' : '#000000';
+  const maxAmt = Math.max(1, ...edgesData.map((e) => toNumber(e.attributed_amount)));
+  const edges: FlowEdge[] = edgesData.map((e) => {
+    const isSel = e.id === selEdge || (!!selNode && (e.source === selNode || e.target === selNode));
+    const target = byId.get(e.target);
+    const terminal = target?.is_endpoint && target.endpoint_type ? categoryFill(target.endpoint_type) : null;
+    const base = terminal ?? color.edge;
+    const stroke = isSel ? color.trail : anySelection ? color.edgeDim : base;
+    const width = 1.5 + (toNumber(e.attributed_amount) / maxAmt) * 3;
+    const from = byId.get(e.source)?.pseudo_id ?? 'unknown';
+    const to = target?.pseudo_id ?? 'unknown';
     return {
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      animated: !edge.is_reversal,
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      selected: e.id === selEdge,
+      ariaLabel: `Transfer ${e.transaction_ref} from ${from} to ${to}, ${inr(e.attributed_amount)} attributed${e.is_reversal ? ', reversal' : ''}`,
       style: {
-        stroke: color,
-        strokeWidth: Math.max(2, Math.min(6, (edge.amount / 20000) * 3)),
-        strokeDasharray: edge.is_reversal ? '6 5' : undefined,
+        stroke,
+        strokeWidth: isSel ? Math.max(width, 2.5) : width,
+        strokeDasharray: e.is_reversal ? '6 5' : undefined,
+        transition: `stroke ${motion.trail}ms ${motion.ease}`,
       },
-      markerEnd: { type: MarkerType.ArrowClosed, color },
-      label: inr(edge.attributed_amount, 0),
-      labelStyle: { fill: '#000', fontWeight: 700, fontSize: 14, fontFamily: '"Instrument Sans", sans-serif' },
-      labelBgStyle: { fill: '#fff', stroke: '#000', strokeWidth: 1 },
-      labelBgPadding: [8, 4] as [number, number],
-      labelBgBorderRadius: 6,
-      data: { ...edge },
+      zIndex: isSel ? 1 : 0,
+      markerEnd: { type: MarkerType.ArrowClosed, color: stroke, width: 16, height: 16 },
+      label: `${inr(e.attributed_amount, 0)}${e.is_reversal ? ' reversal' : ''}`,
+      labelStyle: { fill: color.textPrimary, fontWeight: 500, fontSize: 12, fontVariantNumeric: 'tabular-nums' },
+      labelBgStyle: { fill: color.surface, stroke: isSel ? color.trail : color.hairline, strokeWidth: 1 },
+      labelBgPadding: [6, 3] as [number, number],
+      labelBgBorderRadius: 4,
+      data: { ...e },
     };
   });
 
-  return { flowNodes, flowEdges };
+  return { nodes, edges };
 }
 
-export const InvestigationGraph: React.FC<InvestigationGraphProps> = ({ nodesData, edgesData, onRequestIdentity }) => {
-  const [selectedNode, setSelectedNode] = useState<GraphNodeData | null>(null);
-  const [selectedEdge, setSelectedEdge] = useState<GraphEdgeData | null>(null);
+const GraphCanvas: React.FC<InvestigationGraphProps> = ({ nodesData, edgesData, selection, onSelect, label }) => {
+  const built = useMemo(() => buildFlow(nodesData, edgesData, selection), [nodesData, edgesData, selection]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<AccountFlowNode>(built.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(built.edges);
+  const { fitView } = useReactFlow();
 
-  const { flowNodes, flowEdges } = useMemo(() => buildFlowData(nodesData, edgesData), [nodesData, edgesData]);
-
-  const [nodes, setNodes, onNodesChange] = useNodesState(flowNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(flowEdges);
-
+  // Always replace: an empty re-trace must clear the old nodes. When only the selection changed,
+  // keep positions the investigator dragged.
+  const lastData = useRef<GraphNodeData[] | null>(null);
   useEffect(() => {
-    if (flowNodes.length > 0) {
-      setNodes(flowNodes);
-      setEdges(flowEdges);
-    }
-  }, [flowNodes, flowEdges, setNodes, setEdges]);
+    const sameData = lastData.current === nodesData;
+    lastData.current = nodesData;
+    setNodes((prev) => {
+      if (!sameData) return built.nodes;
+      const pos = new Map(prev.map((n) => [n.id, n.position]));
+      return built.nodes.map((n) => ({ ...n, position: pos.get(n.id) ?? n.position }));
+    });
+    setEdges(built.edges);
+  }, [built, nodesData, setNodes, setEdges]);
 
-  const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    setSelectedNode(node.data as unknown as GraphNodeData);
-    setSelectedEdge(null);
-  }, []);
-
-  const onEdgeClick = useCallback((_: React.MouseEvent, edge: Edge) => {
-    setSelectedEdge(edge.data as unknown as GraphEdgeData);
-    setSelectedNode(null);
-  }, []);
-
-  if (nodesData.length === 0) {
-    return (
-      <div className="w-full h-[640px] bg-white border border-line rounded-xl flex items-center justify-center text-center">
-        <div>
-          <p className="text-lg font-semibold">No graph yet</p>
-          <p className="text-mute mt-1">Run a provenance trace to map where the funds went.</p>
-        </div>
-      </div>
+  // Fit when the data changes (not on selection)
+  useEffect(() => {
+    if (!nodesData.length) return;
+    const t = window.setTimeout(
+      () => fitView({ padding: 0.15, duration: prefersReducedMotion() ? 0 : motion.fitView }),
+      30
     );
-  }
+    return () => window.clearTimeout(t);
+  }, [nodesData, edgesData, fitView]);
+
+  // Keyboard selection (Tab to a node, Enter or Space) arrives here as well as clicks
+  const onSelectionChange = useCallback(
+    ({ nodes: ns, edges: es }: OnSelectionChangeParams) => {
+      if (ns.length === 1 && ns[0].id !== (selection?.kind === 'node' ? selection.id : null)) {
+        onSelect({ kind: 'node', id: ns[0].id });
+      } else if (ns.length === 0 && es.length === 1 && es[0].id !== (selection?.kind === 'edge' ? selection.id : null)) {
+        onSelect({ kind: 'edge', id: es[0].id });
+      }
+    },
+    [onSelect, selection]
+  );
 
   return (
-    <div className="relative w-full h-[640px] bg-white border border-line rounded-xl overflow-hidden">
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onNodeClick={onNodeClick}
-        onEdgeClick={onEdgeClick}
-        nodeTypes={nodeTypes}
-        fitView
-        fitViewOptions={{ padding: 0.15 }}
-        minZoom={0.3}
-        maxZoom={2}
-      >
-        <Background variant={BackgroundVariant.Dots} color="#C9C9C5" gap={22} size={1.6} />
-        <Controls showInteractive={false} />
-        <MiniMap
-          pannable
-          nodeStrokeColor="#000"
-          nodeColor={(n: any) => {
-            if (n.data?.is_seed) return '#000000';
-            if (n.data?.assessment_category === 'LIKELY_MULE') return '#FF6A13';
-            return '#D4D4D0';
-          }}
-          maskColor="rgba(0,0,0,0.06)"
-        />
-      </ReactFlow>
-
-      <NodeDetailsDrawer
-        node={selectedNode}
-        edge={selectedEdge}
-        onClose={() => {
-          setSelectedNode(null);
-          setSelectedEdge(null);
+    <ReactFlow<AccountFlowNode, FlowEdge>
+      aria-label={label}
+      nodes={nodes}
+      edges={edges}
+      onNodesChange={onNodesChange}
+      onEdgesChange={onEdgesChange}
+      onNodeClick={(_, n) => onSelect({ kind: 'node', id: n.id })}
+      onEdgeClick={(_, e) => onSelect({ kind: 'edge', id: e.id })}
+      onPaneClick={() => onSelect(null)}
+      onSelectionChange={onSelectionChange}
+      nodeTypes={nodeTypes}
+      nodesConnectable={false}
+      edgesFocusable
+      nodesFocusable
+      fitView
+      fitViewOptions={{ padding: 0.15 }}
+      minZoom={0.2}
+      maxZoom={2}
+      proOptions={{ hideAttribution: true }}
+      style={{ background: color.canvas }}
+    >
+      <Background variant={BackgroundVariant.Dots} color={color.n300} gap={22} size={1.2} />
+      <Controls showInteractive={false} position="bottom-left" />
+      <MiniMap
+        pannable
+        zoomable
+        ariaLabel="Overview of the flow graph"
+        className="hidden md:block"
+        nodeStrokeColor={color.n400}
+        nodeColor={(n) => {
+          const d = n.data as unknown as GraphNodeData;
+          if (d?.is_seed) return color.n900;
+          if (d?.is_endpoint && d.endpoint_type) return categoryFill(d.endpoint_type);
+          return color.n200;
         }}
-        onRequestIdentity={onRequestIdentity}
+        maskColor="rgba(23, 23, 22, 0.06)"
       />
-    </div>
+    </ReactFlow>
   );
 };
+
+/** Account network of a trace run, laid out left to right by hop from the seed account. */
+export const InvestigationGraph: React.FC<InvestigationGraphProps> = (props) => (
+  <ReactFlowProvider>
+    <GraphCanvas {...props} />
+  </ReactFlowProvider>
+);

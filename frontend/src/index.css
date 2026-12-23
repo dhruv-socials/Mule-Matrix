@@ -2,55 +2,193 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Tokens as CSS variables, for inline styles and SVG. Same values as tailwind.config.js
+ * and src/components/ui/tokens.ts.
+ */
+:root {
+  --n-0: #ffffff;
+  --n-25: #fafaf9;
+  --n-50: #f4f4f2;
+  --n-100: #ededea;
+  --n-200: #e3e3e0;
+  --n-300: #c9c9c4;
+  --n-400: #8f8f89;
+  --n-500: #6b6b66;
+  --n-600: #5c5c58;
+  --n-700: #3f3f3b;
+  --n-900: #171716;
+  --flame-50: #fff4ec;
+  --flame-100: #ffe3d0;
+  --flame-500: #ff6a13;
+  --flame-600: #eb5600;
+  --flame-700: #b84300;
+  --danger: #b42318;
+  --danger-tint: #fef3f2;
+  --cat-left-network: #257de0;
+  --cat-cashed-out: #ee7fac;
+  --cat-merchant: #008a17;
+  --cat-retained: #3f3f3b;
+  --cat-no-record: #8f8f89;
+  --edge: #8f8f89;
+  --edge-dim: #c9c9c4;
+  --edge-trail: #eb5600;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --focus-ring: #171716;
+}
+
 @layer base {
-  html { font-size: 16px; }
-  body {
-    @apply bg-paper text-ink font-sans antialiased;
-    font-size: 15px;
-    line-height: 1.55;
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
   }
-  h1, h2, h3, h4 { @apply font-display; }
-  h1, h2 { @apply tracking-tight; }
-  ::selection { background: #FF6A13; color: #000; }
-  :focus-visible { outline: 2px solid #FF6A13; outline-offset: 2px; }
+  body {
+    @apply bg-page text-ink font-sans antialiased;
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 400;
+  }
+  h1, h2, h3, h4 {
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+  ::selection {
+    background: var(--flame-100);
+    color: var(--n-900);
+  }
+  /* Focus ring: 2px ink with 2px offset on light surfaces (17.9:1). */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+  /* On the black chrome the ring switches to flame-500 (7.32:1 on black). */
+  .chrome :focus-visible,
+  .chrome:focus-visible {
+    outline-color: var(--flame-500);
+  }
+  /* Programmatic focus targets (h1 after a route change) do not need a ring for mouse users. */
+  [tabindex='-1']:focus:not(:focus-visible) {
+    outline: none;
+  }
+  /* Inputs stay at 16px on small screens so iOS does not zoom. */
+  @media (max-width: 767px) {
+    input, select, textarea { font-size: 16px; }
+  }
+  /* Native dialog backdrop */
+  dialog::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+  }
+  /* Respect reduced motion: kill transitions and animations except opacity fades we cannot easily separate. */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }
 
 @layer components {
-  .card { @apply bg-white border border-line rounded-xl; }
-  .card-pad { @apply p-6; }
+  /* Surfaces */
+  .card { @apply bg-surface border border-line rounded-card; }
+  .card-pad { @apply p-5; }
 
+  /* Buttons. Prefer the <Button> component; these classes remain for older pages. */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold
-           transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 rounded-control px-3.5 h-9 text-body font-medium
+           whitespace-nowrap select-none transition-colors duration-120 ease-out
+           disabled:opacity-50 disabled:cursor-not-allowed;
   }
-  .btn-primary { @apply btn bg-flame-500 text-black hover:bg-flame-400; }
-  .btn-dark { @apply btn bg-black text-white hover:bg-neutral-800; }
-  .btn-ghost { @apply btn bg-white text-black border border-line hover:border-black; }
+  .btn-primary { @apply btn bg-flame-500 text-n-1000 hover:bg-flame-400; }
+  .btn-secondary { @apply btn bg-surface text-ink border border-control hover:bg-raised; }
+  .btn-dark { @apply btn bg-n-900 text-n-0 hover:bg-n-700; }
+  .btn-ghost { @apply btn bg-transparent text-ink border border-line hover:bg-raised; }
+  .btn-danger { @apply btn bg-danger text-n-0 hover:bg-[#912018]; }
 
+  /* Form controls */
   .field {
-    @apply w-full bg-white border border-line rounded-lg px-3 py-2.5 text-[15px] text-black
-           placeholder:text-neutral-400 focus:border-black focus:outline-none;
+    @apply w-full bg-surface border border-control rounded-control px-3 h-9 text-body text-ink
+           placeholder:text-ink-muted transition-colors duration-120 ease-out
+           focus:border-n-900 disabled:bg-raised disabled:text-ink-muted;
   }
-  .label { @apply block text-sm font-medium text-black mb-1.5; }
+  textarea.field { @apply h-auto py-2; }
+  .field[aria-invalid='true'] { @apply border-danger; }
+  .label { @apply block text-body font-medium text-ink mb-1.5; }
+  .hint { @apply text-meta text-ink-muted mt-1; }
 
-  .th { @apply py-3 px-4 text-left text-sm font-medium text-mute border-b border-line whitespace-nowrap; }
-  .td { @apply py-3.5 px-4 text-[15px] border-b border-line align-middle; }
+  /* Tables: 36px rows, sticky header */
+  .th {
+    @apply h-9 px-3 text-left text-meta font-medium text-ink-secondary bg-surface border-b border-line
+           whitespace-nowrap align-middle;
+  }
+  .td { @apply h-9 px-3 text-body border-b border-line align-middle; }
+  .table-compact .th, .table-compact .td { @apply h-8; }
 
-  .pill { @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-[13px] font-medium border whitespace-nowrap; }
-  .id { @apply font-mono text-[14px] font-medium; }
+  /* Tags: radius 4, never pills */
+  .pill {
+    @apply inline-flex items-center gap-1 rounded-tag px-1.5 h-[22px] text-dense font-medium border whitespace-nowrap;
+  }
+
+  /* Data that is literally an identifier or a hash */
+  .id { @apply font-mono text-dense font-normal; }
   .num { font-variant-numeric: tabular-nums; }
+
+  .sr-only-focusable:not(:focus) { @apply sr-only; }
+
+  /* Thin dark scrollbar on the black chrome */
+  .chrome-scroll { scrollbar-width: thin; scrollbar-color: #3f3f3b transparent; }
 }
 
-/* React Flow */
+/* React Flow, shared by the flow graph and the provenance tree */
 .react-flow__node { font-family: inherit; }
-.react-flow__handle { width: 9px; height: 9px; background: #000; border: 2px solid #fff; }
-.react-flow__controls { box-shadow: none !important; border: 1px solid #E3E3E0; border-radius: 8px; overflow: hidden; }
-.react-flow__controls button { background: #fff; border-bottom: 1px solid #E3E3E0; color: #000; }
-.react-flow__controls button:hover { background: #FFF4EC; }
-.react-flow__minimap { border: 1px solid #E3E3E0; border-radius: 8px; overflow: hidden; }
+.react-flow__handle { width: 8px; height: 8px; background: var(--n-700); border: 2px solid var(--n-0); }
+.react-flow__controls {
+  box-shadow: none !important;
+  border: 1px solid var(--n-200);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.react-flow__controls button {
+  width: 32px;
+  height: 32px;
+  background: var(--n-0);
+  border-bottom: 1px solid var(--n-200);
+  color: var(--n-900);
+}
+.react-flow__controls button:hover { background: var(--n-100); }
+.react-flow__minimap { border: 1px solid var(--n-200); border-radius: 8px; overflow: hidden; }
+.react-flow__node:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.react-flow__edge-path { transition: stroke 200ms var(--ease-out), opacity 200ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path { animation: none !important; }
+}
+@media (forced-colors: active) {
+  .trail-edge path { stroke: Highlight !important; }
+}
 
+/* Print: the Report view and any page print as a document */
+.print-only { display: none; }
 @media print {
+  @page { margin: 16mm 14mm; }
   .no-print { display: none !important; }
-  .app-shell, .app-main { height: auto !important; overflow: visible !important; }
-  body { background: #fff; }
+  .print-only { display: block !important; }
+  .app-shell, .app-main, .app-content {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  html, body { background: #fff !important; }
+  body { font-size: 11pt; line-height: 1.4; color: #000; }
+  .card { border-color: #c9c9c4; break-inside: avoid; box-shadow: none !important; }
+  table { break-inside: auto; }
+  thead { display: table-header-group; }
+  tr, .break-avoid { break-inside: avoid; }
+  .th { position: static !important; }
+  .print-break-before { break-before: page; }
+  a[href^='http']::after { content: ' (' attr(href) ')'; font-size: 9pt; }
+  .id, .font-mono { word-break: break-all; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

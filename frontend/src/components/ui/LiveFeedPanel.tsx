@@ -6,7 +6,10 @@
  */
 import React from 'react';
 import { Activity, ArrowLeftRight, KeyRound, X } from 'lucide-react';
-import { inr } from '../ui';
+import { cn } from './cn';
+import { inr } from './format';
+import { IconButton } from './Button';
+import { StatusDot } from './Status';
 import type { WsStatus } from '../../hooks/useWebSocket';
 
 export type WsEvent =
@@ -53,6 +56,8 @@ interface LiveFeedPanelProps {
   events: WsEvent[];
   wsStatus: WsStatus;
   onClose?: () => void;
+  /** Overrides the default height (h-80) and layout */
+  className?: string;
 }
 
 const MAX_ROWS = 50;
@@ -68,8 +73,8 @@ function arrival(event: WsEvent): Date {
   return at;
 }
 
-const iconClass = 'w-4 h-4 mt-0.5 text-neutral-400 shrink-0';
-const metaClass = 'text-xs text-mute mt-0.5';
+const iconClass = 'w-4 h-4 mt-0.5 text-ink-muted shrink-0';
+const metaClass = 'text-meta text-ink-muted mt-0.5';
 
 function EventRow({ event }: { event: WsEvent }) {
   const time = arrival(event).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -79,10 +84,10 @@ function EventRow({ event }: { event: WsEvent }) {
       const p = event.payload;
       return (
         <Row icon={<ArrowLeftRight className={iconClass} strokeWidth={1.5} />}>
-          <div className="flex items-center gap-1.5 flex-wrap text-sm">
-            <span className="id text-[13px]">{p.sender}</span>
-            <span className="text-mute">to</span>
-            <span className="id text-[13px]">{p.receiver}</span>
+          <div className="flex items-center gap-1.5 flex-wrap text-dense">
+            <span className="id">{p.sender}</span>
+            <span className="text-ink-muted">to</span>
+            <span className="id">{p.receiver}</span>
             <span className="font-medium num ml-auto">{inr(p.amount, 0)}</span>
           </div>
           <div className={`${metaClass} flex gap-2`}>
@@ -97,7 +102,7 @@ function EventRow({ event }: { event: WsEvent }) {
       const p = event.payload;
       return (
         <Row icon={<Activity className={iconClass} strokeWidth={1.5} />}>
-          <div className="text-sm font-medium">Trace started for {p.case_ref}</div>
+          <div className="text-dense font-medium text-ink">Trace started for {p.case_ref}</div>
           <div className={metaClass}>
             {p.policy} · {p.direction} · up to {p.max_hops} hops · <span className="num">{time}</span>
           </div>
@@ -108,7 +113,7 @@ function EventRow({ event }: { event: WsEvent }) {
       const p = event.payload;
       return (
         <Row icon={<Activity className={iconClass} strokeWidth={1.5} />}>
-          <div className="text-sm font-medium">
+          <div className="text-dense font-medium text-ink">
             Trace completed: {p.discovered_accounts} accounts, {p.endpoints_count} off-ramps, {p.cycles_detected} cycles
           </div>
           <div className={metaClass}>
@@ -122,9 +127,9 @@ function EventRow({ event }: { event: WsEvent }) {
       const approved = p.decision === 'APPROVED';
       return (
         <Row icon={<KeyRound className={iconClass} strokeWidth={1.5} />}>
-          <div className="text-sm font-medium">
-            <span className={approved ? 'text-emerald-700' : 'text-red-700'}>{approved ? 'Approved' : 'Rejected'}</span>{' '}
-            identity request for <span className="id text-[13px]">{p.pseudo_id}</span>
+          <div className="text-dense font-medium text-ink">
+            <span className={approved ? 'text-ink' : 'text-danger'}>{approved ? 'Approved' : 'Rejected'}</span>{' '}
+            identity request for <span className="id">{p.pseudo_id}</span>
           </div>
           <div className={metaClass}>
             {approved ? `Disclosed ${p.disclosed_fields.join(', ')}` : 'No fields disclosed'} · {p.reviewer} ·{' '}
@@ -147,42 +152,39 @@ function Row({ icon, children }: { icon: React.ReactNode; children: React.ReactN
   );
 }
 
-const STATUS: Record<WsStatus, { dot: string; label: string }> = {
-  open: { dot: 'bg-flame-500', label: 'Live' },
-  connecting: { dot: 'bg-neutral-400', label: 'Connecting' },
-  closed: { dot: 'bg-red-500', label: 'Disconnected' },
-  error: { dot: 'bg-red-500', label: 'Disconnected' },
+const STATUS: Record<WsStatus, { tone: 'ok' | 'pending' | 'offline'; label: string }> = {
+  open: { tone: 'ok', label: 'Live' },
+  connecting: { tone: 'pending', label: 'Connecting' },
+  closed: { tone: 'offline', label: 'Disconnected' },
+  error: { tone: 'offline', label: 'Disconnected' },
 };
 
-export const LiveFeedPanel: React.FC<LiveFeedPanelProps> = ({ events, wsStatus, onClose }) => {
+export const LiveFeedPanel: React.FC<LiveFeedPanelProps> = ({ events, wsStatus, onClose, className }) => {
   const rows = events.slice(-MAX_ROWS).reverse();
   const status = STATUS[wsStatus];
 
   return (
-    <section className="card flex flex-col h-80" aria-label="Live feed">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-line shrink-0">
-        <div className="flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${status.dot}`} />
-          <h2 className="font-sans font-medium text-sm tracking-normal">Live feed</h2>
-          <span className="text-xs text-mute">{status.label}</span>
-        </div>
+    <section className={cn('flex h-80 flex-col rounded-card border border-line bg-surface', className)} aria-labelledby="live-feed-title">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <span className="text-xs text-mute num">{rows.length} events</span>
-          {onClose && (
-            <button onClick={onClose} aria-label="Close live feed" className="text-neutral-400 hover:text-black transition-colors">
-              <X className="w-4 h-4" />
-            </button>
-          )}
+          <h2 id="live-feed-title" className="text-dense font-medium text-ink">
+            Live feed
+          </h2>
+          <StatusDot tone={status.tone} className="text-meta text-ink-secondary">{status.label}</StatusDot>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-meta text-ink-muted num">{rows.length} events</span>
+          {onClose && <IconButton label="Close live feed" icon={X} size="xs" onClick={onClose} />}
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-4" aria-live="polite">
+      <div className="flex-1 overflow-y-auto px-4">
         {rows.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-mute text-sm">
+          <div className="flex h-full items-center justify-center text-dense text-ink-muted">
             {wsStatus === 'open' ? 'Waiting for events' : 'Not connected'}
           </div>
         ) : (
-          <ul>
+          <ul aria-live="polite" aria-relevant="additions">
             {rows.map((event) => (
               <EventRow key={receivedKey(event)} event={event} />
             ))}
