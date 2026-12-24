@@ -62,24 +62,44 @@ Views are addressable by URL (`?view=&case=&run=&leaf=`).
 
 ## Run it locally
 
-```bash
-cp .env.example .env
+Needs Python 3.11+ and Node.js 18+ (npm).
 
+```bash
 # Backend: http://localhost:8000 (API docs at /docs)
 cd backend
+cp ../.env.example .env                           # optional; defaults work without it
 python -m venv .venv && .venv/Scripts/activate   # or: source .venv/bin/activate
 pip install -r requirements.txt
 python -m uvicorn app.main:app --port 8000 --reload
 
-# Frontend: http://localhost:5173
+# Frontend: http://localhost:5173 (proxies /api and /ws to :8000)
 cd ../frontend
 npm install
 npm run dev
 ```
 
-On Windows, `start.bat` launches both. The demo database is seeded on first start with case `CASE-2026-001` and a ₹1,00,000 seed fraud payment.
+On Windows, `start.bat` (or `start.ps1`) launches both once dependencies are installed.
+
+The backend uses a local SQLite file (`backend/mule_matrix.db`) by default and seeds it on first start with case `CASE-2026-001` and a ₹1,00,000 seed fraud payment. Delete the file, or use **Simulator → Reset**, to start fresh.
+
+**PostgreSQL instead:** `docker compose -f docker/docker-compose.yml up -d`, then set `DATABASE_URL=postgresql://mule_matrix:mule_matrix_dev@localhost:5432/mule_matrix` in `backend/.env`.
 
 **Demo-only endpoints.** Simulator reset, seed and tamper are allowed by default. Set `ALLOW_DEMO_RESET=false` on any deployment that holds real data.
+
+### Project layout
+
+```
+backend/
+  app/routers/    REST and WebSocket endpoints
+  app/services/   tracing engine, hashing, reports, red flags, seed data
+  app/models/     SQLAlchemy tables
+  tests/          pytest suite
+frontend/src/
+  pages/          one file per screen
+  components/     provenance tree, graph, report, shared UI
+  api/, types/    API client and response types
+docker/           optional PostgreSQL
+```
 
 ### Tests
 
